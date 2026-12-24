@@ -297,21 +297,14 @@ fn arc(down: bool, right: bool, w: i32, h: i32, light: i32) -> Piece {
 fn blocks(code: u32, w: i32, h: i32) -> Vec<Piece> {
     let eighths = |length: i32, n: i32| (length * n + 4) / 8;
     let (mx, my) = (w / 2, h / 2);
-    let shade = |alpha| {
-        vec![Piece::Fill {
-            x: (0, w),
-            y: (0, h),
-            alpha,
-        }]
-    };
     match code {
         0x2580 => vec![fill((0, w), (0, my))],
         0x2581..=0x2588 => vec![fill((0, w), (h - eighths(h, (code - 0x2580) as i32), h))],
         0x2589..=0x258F => vec![fill((0, eighths(w, (0x2590 - code) as i32)), (0, h))],
         0x2590 => vec![fill((mx, w), (0, h))],
-        0x2591 => shade(64),
-        0x2592 => shade(128),
-        0x2593 => shade(192),
+        0x2591 => dots(w, h, |col, row| (col + 2 * row) % 4 == 0),
+        0x2592 => dots(w, h, |col, row| (col + row) % 2 == 0),
+        0x2593 => dots(w, h, |col, row| (col + 2 * row) % 4 != 3),
         0x2594 => vec![fill((0, w), (0, eighths(h, 1)))],
         0x2595 => vec![fill((w - eighths(w, 1), w), (0, h))],
         _ => {
@@ -329,6 +322,22 @@ fn blocks(code: u32, w: i32, h: i32) -> Vec<Piece> {
             .collect()
         }
     }
+}
+
+fn dots(w: i32, h: i32, on: impl Fn(i32, i32) -> bool) -> Vec<Piece> {
+    let rows = (2 * h + w / 2) / w * 2;
+    let mut out = Vec::new();
+    for row in 0..rows {
+        for col in 0..4 {
+            if on(col, row) {
+                out.push(fill(
+                    (w * col / 4, w * (col + 1) / 4),
+                    (h * row / rows, h * (row + 1) / rows),
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// U+2800–28FF: eight dots, 2 columns × 4 rows, one bit each.
@@ -443,6 +452,22 @@ mod tests {
         let corner = raster('╔', 9, 18);
         assert_eq!(corner[8], "...######", "{}", corner.join("\n"));
         assert_eq!(corner[10], "...#.####", "{}", corner.join("\n"));
+    }
+
+    #[test]
+    fn shades_are_staggered_dots() {
+        let light = raster('░', 8, 16);
+        assert_eq!(light[0], "##......");
+        assert_eq!(light[2], "....##..");
+        assert_eq!(light[15], "....##..");
+        let medium = raster('▒', 8, 16);
+        assert_eq!(medium[0], "##..##..");
+        assert_eq!(medium[2], "..##..##");
+        assert_eq!(medium[15], "..##..##");
+        let dark = raster('▓', 8, 16);
+        assert_eq!(dark[0], "######..");
+        assert_eq!(dark[2], "##..####");
+        assert_eq!(dark[15], "##..####");
     }
 
     #[test]
