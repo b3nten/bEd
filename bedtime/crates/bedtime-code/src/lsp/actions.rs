@@ -570,7 +570,7 @@ fn draw_menu(ui: &mut egui::Ui, world: &mut World, panel: Entity, at: egui::Pos2
     )
     .kind(egui::PopupKind::Menu)
     .layout(egui::Layout::top_down_justified(egui::Align::Min))
-    .style(egui::containers::menu::menu_style)
+    .style(bedtime_ui::theme::menu_style)
     .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
     .show(|ui| {
         egui::ScrollArea::vertical()
@@ -734,7 +734,7 @@ fn show_references(world: &mut World, locations: Vec<Location>) {
 impl Panel for ReferencesPanel {
     const LABEL: &'static str = "References";
 
-    fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
+    fn draw(ui: &mut egui::Ui, world: &mut World, _context: &UiContext<'_>, panel: Entity) {
         let Some(references) = world.get::<ReferencesPanel>(panel) else {
             return;
         };
@@ -754,7 +754,7 @@ impl Panel for ReferencesPanel {
                         .muted(),
                     );
                     for (path, lines) in &references.files {
-                        ui.add_space(context.metrics.spacing[0]);
+                        ui.add_space(ui.spacing().item_spacing.x);
                         let shown = root
                             .as_ref()
                             .and_then(|root| path.strip_prefix(root).ok())

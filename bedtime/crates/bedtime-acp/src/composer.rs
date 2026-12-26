@@ -15,8 +15,8 @@ use agent_client_protocol::v1::schema::{
     SessionConfigSelectOptions, SessionConfigValueId, SessionModeId,
 };
 use bedtime_ui::{
-    BuiltinIcon, Button, Card, Column, Row, Select, Separator, Size, Space, Spinner, Text,
-    TextArea, Tip, Toggle, Tone, UiContext, egui,
+    BuiltinIcon, Button, Card, Column, Row, Select, Separator, Space, Spinner, Text, TextArea, Tip,
+    Toggle, Tone, UiContext, egui,
     picker::{self, Picker, PickerEvent, PickerRows, PickerState},
     theme,
 };
@@ -262,11 +262,11 @@ pub(crate) fn draw(
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if is_streaming {
-                if ui.add(Button::new("Stop").danger().small()).clicked() {
+                if ui.add(Button::new("Stop").danger()).clicked() {
                     rt.intents.push(AcpIntent::CancelPrompt);
                 }
                 if has_payload {
-                    let queue_btn = ui.add(Button::new("Queue").primary().small());
+                    let queue_btn = ui.add(Button::new("Queue").primary());
                     (&queue_btn)
                         .tip("Queue message for next turn (or Cmd/Ctrl+Enter to interrupt & send)");
                     if queue_btn.clicked() {
@@ -274,11 +274,11 @@ pub(crate) fn draw(
                             .push(AcpIntent::SubmitPrompt { interrupt: false });
                     }
                 }
-                ui.add(Spinner::new().size(Size::Sm));
+                ui.add(Spinner::new());
             } else {
                 let can_send = has_payload && has_worker;
                 if ui
-                    .add_enabled(can_send, Button::new("Send").primary().small())
+                    .add_enabled(can_send, Button::new("Send").primary())
                     .clicked()
                 {
                     rt.intents
@@ -318,17 +318,14 @@ pub(crate) fn draw(
                                 .map(|m| m.id.clone())
                                 .collect();
                             let mut current = mode_state.current_mode_id.clone();
-                            let resp = ui.add(
-                                Select::with(&mut current, &ids, |id| {
-                                    mode_state
-                                        .available_modes
-                                        .iter()
-                                        .find(|m| &m.id == id)
-                                        .map(|m| m.name.clone())
-                                        .unwrap_or_else(|| id.0.to_string())
-                                })
-                                .size(Size::Sm),
-                            );
+                            let resp = ui.add(Select::with(&mut current, &ids, |id| {
+                                mode_state
+                                    .available_modes
+                                    .iter()
+                                    .find(|m| &m.id == id)
+                                    .map(|m| m.name.clone())
+                                    .unwrap_or_else(|| id.0.to_string())
+                            }));
                             (&resp).tip("Session mode");
                             if resp.changed() {
                                 rt.intents.push(AcpIntent::SetMode(current));
@@ -342,8 +339,7 @@ pub(crate) fn draw(
                         .map_or(saved.approval_mode, |t| t.approval_mode);
                     let is_auto = approval == ApprovalMode::AutoApprove;
                     let mut select =
-                        Select::with(&mut approval, &ApprovalMode::ALL, |m| m.label().to_owned())
-                            .size(Size::Sm);
+                        Select::with(&mut approval, &ApprovalMode::ALL, |m| m.label().to_owned());
                     if is_auto {
                         select = select.color(theme::color(palette.warning));
                     }
@@ -373,15 +369,13 @@ fn queued(ui: &mut egui::Ui, chat: &AcpThread, is_streaming: bool, intents: &mut
             Card::new().small().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let remove = ui.add(
-                        Button::icon_only(BuiltinIcon::Close, "Remove queued message")
-                            .ghost()
-                            .small(),
+                        Button::icon_only(BuiltinIcon::Close, "Remove queued message").ghost(),
                     );
                     if remove.clicked() {
                         intents.push(AcpIntent::RemoveQueued(idx));
                     }
                     if is_streaming {
-                        let now = ui.add(Button::new("Send now").ghost().small());
+                        let now = ui.add(Button::new("Send now").ghost());
                         (&now).tip("Cancel current turn and send this message next");
                         if now.clicked() {
                             intents.push(AcpIntent::SendQueuedNow(idx));
@@ -420,7 +414,7 @@ fn attached(ui: &mut egui::Ui, rt: &mut AcpRuntime, supports_image: bool) {
                     Row::new().gap(Space::Xs).show(ui, |ui| {
                         let chip = add_fitted_button(
                             ui,
-                            Button::new(attachment.label()).icon(icon).ghost().small(),
+                            Button::new(attachment.label()).icon(icon).ghost(),
                             (ui.available_width() - 28.0).max(40.0),
                             Some(attachment.label()),
                         );
@@ -428,9 +422,7 @@ fn attached(ui: &mut egui::Ui, rt: &mut AcpRuntime, supports_image: bool) {
                             (&chip).tip("Agent does not advertise ACP image support");
                         }
                         let close = ui.add(
-                            Button::icon_only(BuiltinIcon::Close, "Remove attachment")
-                                .ghost()
-                                .small(),
+                            Button::icon_only(BuiltinIcon::Close, "Remove attachment").ghost(),
                         );
                         if close.clicked() {
                             remove = Some(idx);
@@ -449,11 +441,7 @@ fn attached(ui: &mut egui::Ui, rt: &mut AcpRuntime, supports_image: bool) {
         let mut dismiss = false;
         Row::new().gap(Space::Xs).show(ui, |ui| {
             ui.add(Text::caption(err).tone(Tone::Warning).wrap());
-            let close = ui.add(
-                Button::icon_only(BuiltinIcon::Close, "Dismiss")
-                    .ghost()
-                    .small(),
-            );
+            let close = ui.add(Button::icon_only(BuiltinIcon::Close, "Dismiss").ghost());
             if close.clicked() {
                 dismiss = true;
             }
@@ -519,7 +507,7 @@ pub(crate) fn paint_row(
     let palette = &context.theme.palette;
     let text = theme::color(palette.text);
     let muted = theme::color(palette.muted);
-    let font = egui::FontId::proportional(context.metrics.font_size);
+    let font = egui::FontId::proportional(theme::control_font(context.metrics));
     let mut job = picker::highlighted(
         label,
         matched,
@@ -598,8 +586,7 @@ fn draw_config_option_control(
                     .position(|v| v == val)
                     .map(|idx| labels[idx].clone())
                     .unwrap_or_else(|| val.0.to_string())
-            })
-            .size(Size::Sm);
+            });
 
             if !dividers.is_empty() {
                 widget = widget.dividers(dividers);
@@ -618,7 +605,7 @@ fn draw_config_option_control(
         }
         SessionConfigKind::Boolean(boolean) => {
             let mut current = boolean.current_value;
-            let resp = ui.add(Toggle::new(&mut current, &opt.name).size(Size::Sm));
+            let resp = ui.add(Toggle::new(&mut current, &opt.name));
             (&resp).tip(tooltip);
             if resp.changed() {
                 Some(SessionConfigOptionValue::boolean(current))
@@ -660,7 +647,7 @@ fn draw_plan_strip(
 
     let header_btn = add_fitted_button(
         ui,
-        Button::new(&header_label).icon(icon).ghost().small(),
+        Button::new(&header_label).icon(icon).ghost(),
         ui.available_width().max(40.0),
         Some(&header_label),
     );
@@ -684,7 +671,7 @@ fn draw_plan_strip(
                         );
                     }
                     PlanEntryStatus::InProgress => {
-                        ui.add(Spinner::new().size(Size::Sm));
+                        ui.add(Spinner::new());
                         ui.add(Text::caption(&entry.content).wrap());
                     }
                     PlanEntryStatus::Pending => {

@@ -212,7 +212,7 @@ impl EditorState {
             let Some(draft) = &self.draft else {
                 return;
             };
-            let small = |icon, label: &str| Button::icon_only(icon, label).small().ghost();
+            let small = |icon, label: &str| Button::icon_only(icon, label).ghost();
             let copy = ui
                 .add(small(BuiltinIcon::Plus, "Duplicate theme"))
                 .tip("Duplicate this theme under a new name");

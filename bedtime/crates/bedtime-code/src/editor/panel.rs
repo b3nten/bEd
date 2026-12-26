@@ -3,6 +3,7 @@
 //! only the view (selection, scroll, composition).
 use super::*;
 use bedtime_document::{TextOpenState, TextPosition};
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::UiContext;
 use bedtime_ui::{MenuItem, Separator, Space, Spinner, Text};
 use bedtime_workbench::PanelsAppExt as _;
@@ -559,7 +560,7 @@ fn context_menu(world: &mut World, panel: Entity, response: &egui::Response) {
         "Ctrl"
     };
     let mut choice = None;
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         for (action, label, keys) in &language {
             if ui
                 .add(MenuItem::new(*label).shortcut(keys.to_string()))

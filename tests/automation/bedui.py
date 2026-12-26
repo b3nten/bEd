@@ -5,9 +5,14 @@ import shutil
 import tempfile
 from bed import Bed
 
-STORIES = ["Tokens", "Button", "Text", "Checkbox and Toggle", "Text Field", "Select", "Segmented",
-           "Slider", "Color Field", "Text Area", "List Row and Menu", "Breadcrumbs", "Table", "Spinner",
-           "Section and Separator", "Row and Column", "Card"]
+STORIES = [
+    "Overview", "Tokens", "Palette", "Icons", "Text", "Link and Tip", "Button",
+    "Checkbox and Toggle", "Segmented", "Select", "Slider", "Text Field", "Text Area",
+    "Number Field", "Color Field", "List Row and Menu", "Submenu and ComboBox", "Breadcrumbs",
+    "Badge", "Progress Bar", "Spinner", "Section and Separator", "Row and Column", "Card", "Table",
+    "Code View", "Hex Viewer", "Data Tree", "Markdown View", "Image View", "Floating", "Tree Rows",
+    "Picker", "UI Viewport", "Error Dialog", "Actions and Settings",
+]
 
 
 def until(bed, check, what):
@@ -19,30 +24,91 @@ def until(bed, check, what):
     raise AssertionError(f"never: {what}")
 
 
+def search(bed, text):
+    bed.click("Filter stories", role="TextInput")
+    bed.key("Primary+A")
+    bed.type(text)
+
+
+def choose(bed, story):
+    search(bed, story)
+    until(bed, lambda: bed.exists(story, role="Button"), f"row for {story}")
+    bed.click(story, role="Button")
+    until(bed, lambda: len(bed.find_all(story, role="Label")) >= 2, f"canvas and controls for {story}")
+
+
+def gallery(bed, prefix):
+    until(bed, lambda: bed.exists("Checklist progress", role="ProgressIndicator"), "overview draws")
+    bed.screenshot(prefix + "home")
+    assert bed.find("Checklist progress")["numeric_value"] == 50
+    for story in STORIES:
+        choose(bed, story)
+        bed.wait(10)
+        bed.screenshot(prefix + story.lower().replace(" ", "-"))
+
+
 config = tempfile.mkdtemp(prefix="bedui-automation-")
 try:
     with Bed(app="bedui", config=config) as bed:
-        until(bed, lambda: all(bed.exists(story) for story in STORIES), "the stories are listed")
-        until(bed, lambda: bed.exists("Space"), "the first story draws")
-        for story in STORIES:
-            bed.click(story)
-            bed.wait(20)
-            bed.screenshot("bedui-" + story.lower().replace(" ", "-"))
-
-        # A control changes the story: the Button story's variant.
-        bed.click("Button")
+        gallery(bed, "bedui-")
+        search(bed, "nonexistent")
+        until(bed, lambda: bed.exists("No matching stories"), "empty results")
+        search(bed, "NumberField")
+        bed.key("Enter")
+        until(bed, lambda: bed.exists("Indent width"), "Enter opens a matching component")
+        choose(bed, "Overview")
+        bed.click("Complete all")
+        until(bed, lambda: bed.exists("Ready"), "the checklist is complete")
+        assert bed.find("Checklist progress")["numeric_value"] == 100
+        choose(bed, "Button")
         until(bed, lambda: bed.exists("Save changes"), "the Button story draws")
         until(bed, lambda: bed.exists("Disabled"), "its controls draw")
-        bed.click("Lg")
+        bed.click("Save changes")
+        until(bed, lambda: bed.exists("Clicks: 1"), "button response")
         bed.click("Icon")
         bed.wait(20)
-        bed.screenshot("bedui-button-large-icon")
+        bed.screenshot("bedui-button-icon")
         bed.click("Disabled")
         bed.wait(20)
         bed.screenshot("bedui-button-disabled")
 
-        # A select opens, and a click on an option chooses it.
-        bed.click("Select")
+        until(bed, lambda: bed.find("Save changes")["disabled"], "button disabled")
+        choose(bed, "Overview")
+        assert bed.exists("Ready")
+        bed.click("Reset story")
+        until(bed, lambda: bed.exists("In progress"), "checklist reset")
+        choose(bed, "Button")
+        assert bed.exists("Clicks: 1") and bed.find("Save changes")["disabled"]
+        bed.click("Reset story")
+        until(bed, lambda: bed.exists("Clicks: 0") and not bed.find("Save changes")["disabled"], "button reset")
+
+        choose(bed, "Text Field")
+        bed.click("Search files", role="TextInput")
+        bed.type("needle")
+        # The story filter has a clear button too; the field's is the rightmost.
+        clear = lambda: max(bed.find_all("Clear", role="Button"), key=lambda w: w["rect"][0])
+        until(bed, lambda: bed.exists("Clear", role="Button"), "clear button shows")
+        bed.wait(20)
+        bed.screenshot("bedui-text-field-clear")
+        x0, y0, x1, y1 = clear()["rect"]
+        bed.move((x0 + x1) / 2, (y0 + y1) / 2)
+        bed.wait(40)
+        bed.screenshot("bedui-text-field-clear-hover")
+        bed.click(clear())
+        until(
+            bed,
+            lambda: bed.find("Search files", role="TextInput")["value"] == "",
+            "the clear button empties the field",
+        )
+
+        choose(bed, "Color Field")
+        bed.click(role="ColorWell")
+        bed.wait(150)
+        bed.screenshot("bedui-color-picker-open")
+        bed.key("Escape")
+        bed.wait(30)
+
+        choose(bed, "Select")
         until(bed, lambda: bed.exists("Chosen: GET"), "the Select story draws")
         bed.click("GET", role="ComboBox")
         until(bed, lambda: bed.exists("DELETE"), "the options show")
@@ -61,21 +127,52 @@ try:
         bed.key("Enter")
         until(bed, lambda: bed.exists("Chosen: TypeScript"), "Enter chooses the match")
 
-        # Widgets bound to the world: a toggle that is a setting (both of
-        # its forms follow it), and a button that is an action.
-        # It's past the end of the list: scroll to it.
-        top = lambda: bed.find("Actions and Settings")["rect"][1]
-        before = top()
-        bed.scroll(-400, at="Card")
-        bed.wait(5)
-        if top() >= before:
-            bed.scroll(400, at="Card")
-            bed.wait(5)
-        assert top() < before, "the list scrolls"
-        bed.click("Actions and Settings")
+        choose(bed, "Submenu and ComboBox")
+        bed.click("View options")
+        until(bed, lambda: bed.exists(contains="Sort by"), "nested menu entry")
+        x0, y0, x1, y1 = bed.find(contains="Sort by")["rect"]
+        bed.move((x0 + x1) / 2, (y0 + y1) / 2)
+        until(bed, lambda: bed.exists("Date"), "submenu opens")
+        bed.wait(150)
+        bed.screenshot("bedui-submenu-open")
+        bed.click("Date")
+        until(bed, lambda: bed.exists("Sorted by Date"), "submenu changes sort order")
+        choose(bed, "Tree Rows")
+        bed.click("palette.rs")
+        until(bed, lambda: bed.exists("Selected: palette.rs"), "tree row selected")
+        bed.click("src")
+        until(bed, lambda: not bed.exists("palette.rs"), "tree collapses")
+        choose(bed, "Floating")
+        bed.click("Next swatch")
+        until(bed, lambda: bed.exists(contains="Success ·"), "floating toolbar advances")
+        choose(bed, "Spinner")
+        bed.click("Motion")
+        until(bed, lambda: bed.find("Motion")["toggled"] == "False", "reduce motion")
+        bed.click("Motion")
+        until(bed, lambda: bed.find("Motion")["toggled"] == "True", "restore motion")
+        choose(bed, "Error Dialog")
+        bed.click("Open dialog")
+        until(bed, lambda: bed.exists("OK"), "modal opens")
+        bed.wait(20)
+        bed.screenshot("bedui-error-dialog-open")
+        bed.key("Escape")
+        until(bed, lambda: not bed.exists("OK"), "modal closes")
+        choose(bed, "Palette")
+        current = "Everforest Dark Medium"
+        for theme in ["Everforest Light Medium", "Catppuccin Mocha", "Tokyo Night"]:
+            bed.click(current, role="ComboBox")
+            until(bed, lambda: bed.exists("Search", role="TextInput"), "theme search opens")
+            bed.type(theme)
+            until(bed, lambda: bed.exists(theme, role="Button"), f"theme option: {theme}")
+            bed.key("Enter")
+            until(bed, lambda: bed.exists(theme, role="Label"), f"palette applies {theme}")
+            current = theme
+        choose(bed, "Actions and Settings")
         until(bed, lambda: bed.exists("Rainbow caret"), "the bound story draws")
-        both = lambda on: all(w["toggled"] == str(on) for w in bed.find_all(role="CheckBox")
-                              if w["label"] in ("Rainbow caret", "The same setting, as a checkbox"))
+        def both(on):
+            labels = ("Rainbow caret", "The same setting, as a checkbox")
+            return all(bed.find(label, role="CheckBox")["toggled"] == str(on) for label in labels)
+
         assert both(True), "the setting starts on"
         bed.click("Rainbow caret")
         until(bed, lambda: both(False), "flipping one changes the setting, and so the other")
@@ -85,20 +182,22 @@ try:
         bed.click("Canvas")
 
         # A checkbox ticks.
-        bed.click("Checkbox and Toggle")
+        choose(bed, "Checkbox and Toggle")
         until(bed, lambda: bed.exists("Show hidden files"), "the Checkbox story draws")
         bed.click("Show hidden files")
         bed.wait(20)
         bed.screenshot("bedui-checkbox-ticked")
+        assert bed.exists("Tokyo Night", role="ComboBox")
+        bed.call("bedtime.invoke", {"command": "app.quit"})
+        assert bed.process.wait(10) == 0
 
-    # bedtime-ui's own light theme, chosen as any app without a themes folder can.
+    with Bed(app="bedui", config=config) as bed:
+        until(bed, lambda: bed.exists("Tokyo Night", role="ComboBox"), "chosen theme persists")
+
     with Bed(app="bedui", settings={"appearance.theme": '"everforest-light-medium"'}) as bed:
-        until(bed, lambda: bed.exists("Button"), "the stories are listed")
-        for story in STORIES:
-            bed.click(story)
-            bed.wait(20)
-            bed.screenshot("bedui-light-" + story.lower().replace(" ", "-"))
+        gallery(bed, "bedui-light-")
         bed.invoke("settings.show")
-        until(bed, lambda: bed.exists("Everforest Light Medium"), "Settings shows the chosen theme")
+        until(bed, lambda: bed.exists("Appearance") and len(bed.find_all("Everforest Light Medium", role="ComboBox")) == 2,
+              "Settings and Controls show the same theme")
 finally:
     shutil.rmtree(config, ignore_errors=True)

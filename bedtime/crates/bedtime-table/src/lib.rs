@@ -8,6 +8,7 @@
 //! one a text editor shows, so the two follow each other's edits; Undo, Redo
 //! and Save work as for any file. Edits change only the text they need to.
 use bedtime_document::TextBuffer;
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{BuiltinIcon, Floating, UiContext, egui, theme};
 use bedtime_ui::{MenuItem, Separator, Space, Spinner, TextField};
 #[cfg(feature = "persistence")]
@@ -421,7 +422,7 @@ fn draw(
                 if response.double_clicked() || response.triple_clicked() {
                     start_editing(state, table, row, column, None);
                 }
-                response.context_menu(|ui| {
+                response.context_menu_styled(|ui| {
                     cell_menu(ui, state, table, row, column, columns, header, &mut edits)
                 });
             }
@@ -532,7 +533,8 @@ fn draw(
                 if response.double_clicked() || response.triple_clicked() {
                     start_editing(state, table, 0, column, None);
                 }
-                response.context_menu(|ui| header_menu(ui, state, table, column, &mut edits));
+                response
+                    .context_menu_styled(|ui| header_menu(ui, state, table, column, &mut edits));
                 // Drag the right edge to resize.
                 let edge =
                     egui::Rect::from_center_size(cell.right_center(), egui::vec2(8.0, row_height));

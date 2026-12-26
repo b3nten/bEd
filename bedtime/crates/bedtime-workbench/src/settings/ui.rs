@@ -507,7 +507,7 @@ impl Marks {
         );
         let tint = bedtime_ui::theme::color(context.theme.palette.warning);
         let mut frame = context.frame(ui);
-        let side = context.metrics.font_size;
+        let side = bedtime_ui::theme::control_icon(context.metrics);
         let icon = frame.icon(BuiltinIcon::CircleAlert, side, tint);
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Overridden"));
         (&icon).tip(hint);
@@ -521,9 +521,7 @@ impl Marks {
             Some(below) => format!("Use the {} value", below.to_lowercase()),
             None => "Reset to default".to_owned(),
         };
-        let reset = Button::icon_only(BuiltinIcon::RotateCcw, "Reset")
-            .small()
-            .ghost();
+        let reset = Button::icon_only(BuiltinIcon::RotateCcw, "Reset").ghost();
         let response = ui.add(reset).tip(hint);
         response.clicked()
     }

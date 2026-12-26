@@ -17,7 +17,6 @@ pub struct ListRow {
     busy: bool,
     italic: bool,
     strikethrough: bool,
-    size: Size,
     detail: String,
     height: Option<f32>,
     width: Option<f32>,
@@ -34,7 +33,6 @@ impl ListRow {
             busy: false,
             italic: false,
             strikethrough: false,
-            size: Size::default(),
             detail: String::new(),
             height: None,
             width: None,
@@ -93,18 +91,15 @@ impl ListRow {
         self.strikethrough = strikethrough;
         self
     }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
-    }
 }
 
 impl egui::Widget for ListRow {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = self.size.font(ui);
-        let height = self.height.unwrap_or(self.size.height(ui));
-        let padding = self.size.padding(ui).x;
+        let font_size = Control::font(ui);
+        let icon_side = Control::icon(ui);
+        let height = self.height.unwrap_or(Control::height(ui));
+        let padding = Control::padding(ui).x;
         let gap = (font_size * 0.4).round();
         let width = self
             .width
@@ -158,19 +153,19 @@ impl egui::Widget for ListRow {
         let mut left = rect.left() + padding;
         let mut right = rect.right() - padding;
         if let Some(icon) = &self.icon {
-            let pixels = (font_size * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
+            let pixels = (icon_side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
             if let Some(texture) = services.icons.lock().unwrap().texture(icon, pixels) {
                 painter.image(
                     texture,
                     egui::Rect::from_min_size(
-                        egui::pos2(left, rect.center().y - font_size / 2.0),
-                        egui::Vec2::splat(font_size),
+                        egui::pos2(left, rect.center().y - icon_side / 2.0),
+                        egui::Vec2::splat(icon_side),
                     ),
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     ink,
                 );
             }
-            left += font_size + gap;
+            left += icon_side + gap;
         }
         if let Some((tag, color, widest)) = &self.tag {
             let font = egui::FontId::monospace(font_size * 0.72);
@@ -186,7 +181,7 @@ impl egui::Widget for ListRow {
         }
         if self.busy {
             let side = font_size * 0.8;
-            Spinner::new().size(self.size).paint_at(
+            Spinner::new().paint_at(
                 ui,
                 egui::Rect::from_center_size(
                     egui::pos2(right - side / 2.0, rect.center().y),
@@ -251,10 +246,36 @@ impl egui::Widget for ListRow {
     }
 }
 
+/// Context menus with bedtime's menu style: tight overlay padding, flat item
+/// backgrounds, compact item spacing and the same inset as `MenuItem`.
+///
+/// ```ignore
+/// response.context_menu_styled(|ui| {
+///     if ui.add(MenuItem::new("Duplicate")).clicked() { … }
+/// });
+/// ```
+pub trait ContextMenuExt {
+    fn context_menu_styled<R>(
+        &self,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<R>>;
+}
+
+impl ContextMenuExt for egui::Response {
+    fn context_menu_styled<R>(
+        &self,
+        add_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> Option<egui::InnerResponse<R>> {
+        egui::Popup::context_menu(self)
+            .style(theme::menu_style)
+            .show(add_contents)
+    }
+}
+
 /// One of a menu's items: it does its thing and the menu closes.
 ///
 /// ```ignore
-/// response.context_menu(|ui| {
+/// response.context_menu_styled(|ui| {
 ///     if ui.add(MenuItem::new("Duplicate")).clicked() { … }
 ///     if ui.add(MenuItem::new("Delete…").danger()).clicked() { … }
 /// });
@@ -320,11 +341,12 @@ impl MenuItem {
 impl egui::Widget for MenuItem {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = Size::Md.font(ui);
-        let height = Size::Md.height(ui);
-        // A menu's own padding, so items line up with its submenus' (which
-        // are egui's).
-        let padding = ui.spacing().button_padding.x;
+        let font_size = Control::font(ui);
+        let icon_side = Control::icon(ui);
+        let height = Control::height(ui);
+        // A menu item's inset, independent of egui's menu style, so items line
+        // up with the submenu headers and across every kind of menu.
+        let padding = Control::padding(ui).x;
         let gap = (font_size * 0.4).round();
         let p = &services.theme.palette;
         let ink = theme::color(if self.danger { p.error } else { p.text });
@@ -340,7 +362,7 @@ impl egui::Widget for MenuItem {
             )
         });
         let icon = if self.icon.is_some() || self.checked.is_some() {
-            font_size + gap
+            icon_side + gap
         } else {
             0.0
         };
@@ -391,13 +413,13 @@ impl egui::Widget for MenuItem {
         painter.rect_filled(rect, Radius::Md.px(ui), theme::color(fill));
         let mut left = rect.left() + padding;
         if let Some(source) = &self.icon {
-            let pixels = (font_size * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
+            let pixels = (icon_side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
             if let Some(texture) = services.icons.lock().unwrap().texture(source, pixels) {
                 painter.image(
                     texture,
                     egui::Rect::from_min_size(
-                        egui::pos2(left, rect.center().y - font_size / 2.0),
-                        egui::Vec2::splat(font_size),
+                        egui::pos2(left, rect.center().y - icon_side / 2.0),
+                        egui::Vec2::splat(icon_side),
                     ),
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     ink,
@@ -407,7 +429,7 @@ impl egui::Widget for MenuItem {
         }
         if self.icon.is_none() && self.checked.is_some() {
             if self.checked == Some(true) {
-                let side = font_size;
+                let side = icon_side;
                 let square = egui::Rect::from_min_size(
                     egui::pos2(left, rect.center().y - side / 2.0),
                     egui::Vec2::splat(side),
@@ -509,10 +531,10 @@ impl MenuButton {
             egui::PopupCloseBehavior::CloseOnClick
         };
         let min_width = self.min_width;
-        // Its items and anything else in it are full size: not a menu's
-        // compact style, which is for menus of plain items.
+        // Items and anything else in it are full size: a menu's own item
+        // spacing and flat item backgrounds, without shrinking their widgets.
         egui::Popup::menu(&response)
-            .style(|_: &mut egui::Style| {})
+            .style(theme::menu_style)
             .gap(Space::Xs.px(ui))
             .close_behavior(behavior)
             .show(|ui| {

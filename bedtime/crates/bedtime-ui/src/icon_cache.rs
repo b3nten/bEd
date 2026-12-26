@@ -255,6 +255,29 @@ impl IconCache {
             .map(|raster| raster.texture.id())
     }
 
+    pub fn paint(
+        &mut self,
+        painter: &egui::Painter,
+        source: &IconSource,
+        center: egui::Pos2,
+        side: f32,
+        tint: egui::Color32,
+    ) {
+        use egui::emath::GuiRounding as _;
+        let density = painter.pixels_per_point();
+        let pixels = (side * density).round().max(1.0) as u32;
+        if let Some(texture) = self.texture(source, pixels) {
+            let size = egui::Vec2::splat(pixels as f32 / density);
+            let origin = (center - size / 2.0).round_to_pixels(density);
+            painter.image(
+                texture,
+                egui::Rect::from_min_size(origin, size),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                tint,
+            );
+        }
+    }
+
     pub fn textures(&self) -> usize {
         self.rasters.len()
     }

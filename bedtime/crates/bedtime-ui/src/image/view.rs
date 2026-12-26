@@ -4,6 +4,7 @@
 //! bar has zoom, fit and play; the right-click menu has the rest (backdrops,
 //! smoothing).
 use super::{Decoded, ImageTransform};
+use crate::ContextMenuExt as _;
 use crate::{BuiltinIcon, Floating, UiContext, egui, theme};
 use crate::{MenuItem, Separator, Space, Submenu};
 use bevy::prelude::Reflect;
@@ -192,7 +193,7 @@ impl ImageView {
 
         // The menu, and the floating bar.
         let mut frame = context.frame(ui);
-        response.context_menu(|ui| self.menu(ui, animated, &mut asked));
+        response.context_menu_styled(|ui| self.menu(ui, animated, &mut asked));
         let scale = self.transform.scale(rect.size(), size);
         if self.controls {
             let paused = self.paused;

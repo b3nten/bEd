@@ -87,7 +87,7 @@ fn system_entry(
         section = section.open();
     }
     section.show(ui, |ui| {
-        if ui.add(Button::new("details").small()).clicked() {
+        if ui.add(Button::new("details")).clicked() {
             clicked = true;
         }
         ui.add(Text::new(&system.name));

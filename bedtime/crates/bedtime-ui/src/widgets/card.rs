@@ -6,7 +6,7 @@ use crate::{ambient, theme, tokens::*};
 /// ```ignore
 /// Card::new().tone(Tone::Warning).fill_width().show(ui, |ui| {
 ///     ui.add(Text::title("Permission requested"));
-///     ui.add(Button::new("Allow").primary().small());
+///     ui.add(Button::new("Allow").primary());
 /// });
 /// ```
 #[must_use = "a card does nothing until it's shown"]

@@ -17,7 +17,6 @@ pub struct Slider<'a, N: Numeric> {
     logarithmic: bool,
     step: Option<f64>,
     label: String,
-    size: Size,
     width: Option<f32>,
     fill_width: bool,
     vertical: bool,
@@ -31,7 +30,6 @@ impl<'a, N: Numeric> Slider<'a, N> {
             logarithmic: false,
             step: None,
             label: String::new(),
-            size: Size::default(),
             width: None,
             fill_width: false,
             vertical: false,
@@ -54,10 +52,6 @@ impl<'a, N: Numeric> Slider<'a, N> {
         self.label = label.into();
         self
     }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
-    }
     /// Standing up: the low end at the bottom, and `width` is how tall.
     pub fn vertical(mut self) -> Self {
         self.vertical = true;
@@ -78,7 +72,7 @@ impl<'a, N: Numeric> Slider<'a, N> {
 impl<N: Numeric> egui::Widget for Slider<'_, N> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let height = self.size.height(ui);
+        let height = Control::height(ui);
         let knob = (height * 0.3).round();
         let vertical = self.vertical;
         // Standing up, it's as long as it's told: a row is only as tall as

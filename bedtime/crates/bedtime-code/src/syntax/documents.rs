@@ -56,6 +56,7 @@ pub(crate) fn update_syntax(world: &mut World) {
             continue;
         };
         let Some(language) = document_language(world, id, &info.title) else {
+            world.entity_mut(document).remove::<DocumentSyntax>();
             continue;
         };
         if info.status != DocumentStatus::Ready {

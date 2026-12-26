@@ -4,23 +4,48 @@ Bed themes, icons, motion and composable drawing functions on upstream
 `bevy_egui` and [vendored egui](../../../vendor/egui/BED_PATCHES.md). Applications install their own Bevy window, renderer, camera and event
 loop. UI has no workbench dependency.
 
-The components are shown, with controls to try them, in the playground:
+## Run the showcase
+
+From the repository root on Apple silicon macOS:
 
 ```sh
-cargo run -p bedui
+cargo run --locked -p bedui
 ```
+
+**Overview** opens with a working checklist. Tick a task to update its badge
+and progress, edit the notes, then copy the list as Markdown or plain text.
+
+- **Stories:** filter by group or component (try `NumberField`, `MenuItem` or `Viewers`). Click a result or press Enter. Clear the filter to see the full list.
+- **Canvas:** interact with the real components. Drag panel dividers to test smaller widths. In **Icons**, filter the catalog and copy a Rust variant; in **Palette**, click a swatch to copy its hex value.
+- **Controls:** search **Theme** for any of [bEd's 20 bundled themes](../../../src/bedui/themes/), toggle motion, or change the selected example. The theme is saved in bedui's own configuration, independently of bEd. Switching stories keeps edits during the session. **Reset story** restores just that example, not appearance or workbench settings. Reopen a closed panel from **View**.
+
+## Crate map
+
+| Layer | What it provides |
+| --- | --- |
+| [Foundations](#appearance-and-motion) | Semantic palettes, bundled fonts and SVG icons, motion policy, and [tokens](src/tokens.rs) for spacing, control sizes, corners and text roles. |
+| [Components](#components) | [Widgets](src/widgets/mod.rs) and layout builders, [tree rows](src/tree.rs), [searchable pickers](src/picker.rs) and [floating toolbars](#floating-controls). |
+| [Viewers](src/stories/viewers.rs) | Read-only code and hex views. `syntax` adds tree-sitter highlighting; `data`, `markdown` and `image` add JSON/TOML trees, Markdown and image views. The showcase enables all four without installing editor plugins. |
+| [Bevy integration](#host-integration) | `UiPlugin`, surfaces and cameras, [drawing systems](#drawing-a-panel-with-a-system), input, clipboard and [image-backed viewports](#icons-and-viewports). |
+| [Layouts](#layouts) | Dockable panels, tabs, split areas, zoom, window chrome and error dialogs. `persistence` adds snapshots and templates; `native` adds macOS chrome. |
+
+The [showcase app](../../../src/bedui/main.rs) uses `bedtime-workbench` for its
+window and saved panel layout. **Actions and Settings** demonstrates that
+crate's `ActionButton` and `SettingToggle`; ordinary widgets don't require it.
+The [layouts example](examples/layouts.rs) shows a host without workbench.
 
 ## Components
 
-Everything a panel is made of is a component: a plain `egui::Widget` with a
-builder, added with `ui.add(…)`. They take their theme, motion and icons from
-the `Ui`, and their sizes from its style, so they follow the zoom.
+Add individual `egui::Widget`s with `ui.add(…)`. Containers such as `Row`
+and `Card` use `.show(ui, |ui| …)` to lay out their children. They take their
+theme, motion and icons from the `Ui`, and their sizes from its style, so they
+follow the zoom.
 
 ```rust,ignore
 use bedtime_ui::prelude::*;
 
 Row::new().gap(Space::Sm).show(ui, |ui| {
-    ui.add(TextField::new(&mut name).hint("Name").fill_width());
+    ui.add(TextField::new(&mut name).label("Name").hint("Name"));
     if ui.add(Button::new("Save").primary()).tip("Save the file").clicked() {
         save();
     }
@@ -29,20 +54,38 @@ Row::new().gap(Space::Sm).show(ui, |ui| {
 
 - **Text:** `Text` (`caption`, `title`, `heading`; `.muted`, `.tone`, `.wrap`,
   `.truncate`, `.selectable`, `.unselectable`), `Link`.
-- **Buttons:** `Button` (`primary`, `ghost`, `danger`; `.small`, `.large`;
-  `.icon`, `icon_only`; `.selected`), `Segmented`, `MenuButton`.
+- **Buttons:** `Button` (`primary`, `ghost`, `danger`; `.icon`, `icon_only`;
+  `.selected`; a minimum width unless `.width(…)` is set), `Segmented`, `MenuButton`.
 - **Fields:** `TextField`, `TextArea`, `NumberField`, `ColorField`, `Select`,
   `Slider` (`.vertical`, `.logarithmic`), `Checkbox`, `Toggle`.
 - **Lists and menus:** `ListRow`, `MenuItem` (`.shortcut`, `.checked`,
   `.keep_open`, `.highlighted`), `Submenu`, `Table`, `Breadcrumbs`.
 - **Layout:** `Row`, `Column`, `Card` (`.tone`, `.small`, `.fill_width`),
-  `Section`, `Separator`, and the tokens `Space`,
-  `Size`, `Radius`, `Tone`, `TextRole`.
-- **Feedback:** `Spinner`, and `Tip` (`.tip("…")` on any `Response`).
+  `Section`, `Separator`, and the tokens `Space`, `Control`,
+  `Radius`, `Tone`, `TextRole`.
+- **Feedback:** `Badge` for a status or count, `ProgressBar` for a known
+  fraction, `Spinner` for an unknown duration, and `Tip` (`.tip("…")` or
+  `.tip_ui(…)` on a response). With motion off the spinner shows three dots.
 
-The playground shows each one with controls to try it, in both themes:
-`cargo run -p bedui`. A widget is named, for scripts and screen readers, by
-its label; an icon-only button by the name it's given.
+```rust,ignore
+ui.add(Badge::new("Indexing").tone(Tone::Accent).dot());
+ui.add(ProgressBar::new(0.65).label("Indexing files").show_percentage());
+```
+
+`Badge` defaults to neutral. `ProgressBar` fills the available width
+unless given `.width(points)`. It clamps fractions to 0–1, treats NaN as zero,
+and omits the visible percentage when space is tight. It still reports the
+percentage to accessibility tools. Both accept `.tone(…)`.
+A widget is named for scripts and screen readers by its label; an icon-only
+button by the name it's given.
+
+To add a widget, implement it in [widgets](src/widgets/), export it there and
+in the crate root and prelude, then register a drawing function in
+[`stories::builtin`](src/stories.rs). Use `knobs.text`, `knobs.choice` and
+`knobs.toggle` for the Controls panel. The [showcase examples](src/stories/showcase.rs)
+use scoped egui state for local edits. Views that need a `UiContext` live
+in [viewers](src/stories/viewers.rs); the [viewport](src/stories/viewport.rs)
+also needs mutable access to the host world.
 
 ## Drawing a panel with a system
 
@@ -119,7 +162,7 @@ Bevy's `upscaling`. `PrepareOutput` owns final platform color/alpha conversion
 (currently macOS transparent-window output); effects must return linear,
 premultiplied color before this phase. UI does not own application shaders.
 
-`Component` has associated borrowed `Props<'a>` and a static
+`UiComponent` has associated borrowed `Props<'a>` and a static
 `draw(ui, world, context, props)` method. Props can contain child props, borrowed
 labels, callbacks or entity IDs. Use `()` when no props are needed.
 `register_component::<C>` mounts a component with unit props as a surface root;
@@ -196,7 +239,7 @@ travel with the embedded assets.
 
 A surface's colors are its `Theme` component (name, light or dark, and a
 `Palette` including terminal and syntax colors); its sizes are its `Metrics`
-component (font size and family, padding, spacing, corners). `UiSurface`
+component (font size and family, default control padding, corners). `UiSurface`
 requires both, defaulting to `Theme::dark()` (Everforest Dark Medium, bundled
 with `Theme::light()`) and default metrics; an app replaces either by
 inserting a new value. A theme file is a `Theme` in RON (`Theme::from_ron`,
@@ -204,11 +247,15 @@ inserting a new value. A theme file is a `Theme` in RON (`Theme::from_ron`,
 resource, reads every `<id>.ron` in a folder and is kept up to date (about once
 a second) as files change; files that don't parse are listed in `errors()`.
 
-Every standard control (button, combo box, slider, toggle) is one height,
-`theme::control_height`: a line of text plus `Metrics::padding`. The theme sets
-egui's `interact_size.y` to it, because egui starts each horizontal row at that
-height and centres widgets on it; with taller controls, widgets that nest a row
-(combo boxes, sliders) sat below the centre of their row.
+Every standard control (button, combo box, slider, toggle) shares one size,
+`Control`: `theme::control_font` text, `theme::control_icon` icons and
+`theme::control_height` (a line of that text plus `Metrics::padding`). `TextRole`
+uses the same scale (`Caption` 0.8×, `Body` 0.85×, `Title` 1.0×, `Heading` 1.2×
+the body font). The theme sets egui's `interact_size.y` to the control height,
+because egui starts each horizontal row at that height and centres widgets on
+it; widgets that nest a row (combo boxes, sliders) stay centred beside labels.
+Popup, menu and tooltip padding is derived from the body font too, so overlays
+share one compact inset and scale with the surface.
 
 The theme chooses the font: `Metrics::font_family` names an installed family,
 `None` is Bedfont. The runtime applies fonts itself when a context first draws
@@ -413,11 +460,11 @@ handles own retirement. `BuiltinIcon`, explicit handles and `IconSource` remain
 available. Theme changes affect tint, not SVG rasterization.
 
 `UiViewport` stores a standard Bevy image target and implements the drawing
-`Component` trait. Attach it to an entity and draw it into an ordinary egui
+`UiComponent` trait. Attach it to an entity and draw it into an ordinary egui
 allocation:
 
 ```rust,ignore
-use bedtime_ui::{Component as _, UiViewport, viewport_image};
+use bedtime_ui::{UiComponent as _, UiViewport, viewport_image};
 
 let image = world.resource_mut::<Assets<Image>>()
     .add(viewport_image(UVec2::new(640, 400)));
@@ -434,7 +481,7 @@ handles; egui uses a weak registration and retires it when the asset is removed.
 Resizing preserves the image asset and texture ID. No `UiFrame` is needed.
 Use `UiViewport::show(ui, world, entity)` when the caller needs its
 `egui::Response`, for example to implement orbit controls. It performs the same
-drawing and observation updates as the `Component` implementation, while
+drawing and observation updates as the `UiComponent` implementation, while
 preserving egui's drag ownership outside the image until release.
 
 The scene retains its normal
@@ -919,7 +966,7 @@ the layout. Not saved.
 
 `PanelZoom` on a panel draws its content bigger or smaller than the rest of
 the app: the panel's `Ui` gets the theme's style for `Metrics::zoomed`, and
-its `UiContext` those metrics (text, padding and spacing; not rounding). Its
+its `UiContext` those metrics (text and padding; not rounding). Its
 tab, other panels, and the menus and tooltips it opens (new egui areas, in the
 window's style) aren't zoomed; a popup that's part of the content takes the
 panel's style itself (the editor's completions). No component is 100%;
@@ -1069,13 +1116,14 @@ standalone core remains renderer-independent.
 ## Verification
 
 ```sh
-cargo test -p bedtime-ui
+cargo test --locked -p bedtime-ui --all-features
 python3 tools/bed.py run tests/automation/bedui.py
 ```
 
-The script drives the playground (`src/bedui`): every story is drawn in the
-dark and light themes with a screenshot of each, and the dropdowns, checkboxes
-and bound widgets are clicked through.
+The script drives the showcase in both themes and saves screenshots under
+`target/automation/`. It exercises search, per-story state and reset, the
+checklist, menus, tree, floating controls, motion, dialogs and bound widgets.
+Add new stories to [the scenario](../../../tests/automation/bedui.py) as well.
 
 For desktop translucency, set Bevy's `Window.transparent = true` and
 `composite_alpha_mode = CompositeAlphaMode::PostMultiplied` on macOS. The theme's

@@ -127,8 +127,8 @@ impl egui::Widget for TextArea<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
         let p = &services.theme.palette;
-        let font_size = Size::Md.font(ui);
-        let padding = Size::Md.padding(ui);
+        let font_size = Control::font(ui);
+        let padding = Control::padding(ui);
         let available = ui.available_width();
         let width = if self.fill_width {
             super::fill_width(ui, ui.spacing().text_edit_width)

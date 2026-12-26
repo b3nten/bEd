@@ -27,8 +27,10 @@ pub(crate) fn draw_close_prompt(
         .documents
         .iter()
         .any(|document| document.error.is_some());
-    let response =
-        egui::Modal::new(egui::Id::new(("workbench-close-prompt", surface))).show(ctx, |ui| {
+    let frame = bedtime_ui::theme::dialog_frame(&ctx.global_style());
+    let response = egui::Modal::new(egui::Id::new(("workbench-close-prompt", surface)))
+        .frame(frame)
+        .show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 48.0).clamp(0.0, 460.0));
             ui.add(Text::heading(format!(
                 "{} with unsaved changes?",
@@ -131,8 +133,10 @@ pub(crate) fn draw_overwrite_question(
         Reload,
         Cancel,
     }
-    let response =
-        egui::Modal::new(egui::Id::new(("workbench-overwrite", surface))).show(ctx, |ui| {
+    let frame = bedtime_ui::theme::dialog_frame(&ctx.global_style());
+    let response = egui::Modal::new(egui::Id::new(("workbench-overwrite", surface)))
+        .frame(frame)
+        .show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 48.0).clamp(0.0, 460.0));
             ui.add(Text::heading(format!("{} changed on disk", info.title)));
             ui.add(Text::new(
@@ -241,7 +245,7 @@ pub(crate) fn document_header(
                 ui.add(Text::new(message).tone(Tone::Warning));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for (label, action) in actions.iter().rev() {
-                        if ui.add(Button::new(*label).small()).clicked() {
+                        if ui.add(Button::new(*label)).clicked() {
                             clicked = Some(*action);
                         }
                     }

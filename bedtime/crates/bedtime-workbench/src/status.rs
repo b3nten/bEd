@@ -27,14 +27,33 @@
 //! becomes an icon, with what's hidden on hover. A fresh warning or error
 //! keeps some of its text until the panel's status has given way.
 use crate::*;
-use bedtime_ui::{
-    BuiltinIcon, Row, Size, Space, Spinner, Table, Text, Tip, UiContext, egui, theme,
-};
+use bedtime_ui::{BuiltinIcon, Row, Space, Spinner, Table, Text, Tip, UiContext, egui, theme};
 use bevy::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
-/// Room above and below the status bar's text.
-const STATUS_PADDING: f32 = 5.0;
+/// The status bar is compact: this fraction of the body font (about 10pt at
+/// the default 15.5pt), so it scales with the surface's font size and zoom.
+const STATUS_FONT_SCALE: f32 = 10.0 / 15.5;
+
+/// Room above and below the status bar's text, as a fraction of its font.
+const STATUS_PADDING_SCALE: f32 = 0.3;
+
+fn status_size(context: &UiContext<'_>) -> f32 {
+    context.metrics.font_size * STATUS_FONT_SCALE
+}
+
+fn status_padding(context: &UiContext<'_>) -> f32 {
+    (status_size(context) * STATUS_PADDING_SCALE)
+        .round()
+        .max(1.0)
+}
+
+fn status_font(ui: &egui::Ui, context: &UiContext<'_>) -> egui::FontId {
+    egui::FontId {
+        size: status_size(context),
+        ..egui::TextStyle::Body.resolve(ui.style())
+    }
+}
 
 /// How long a notification stays in the status bar.
 const SHOWN_FOR: Duration = Duration::from_secs(8);
@@ -432,9 +451,12 @@ pub fn body(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     // A compact strip: a line of text, with the same room above and below.
     // The panels already leave their gap above the bar, so that counts
     // towards the room above the text.
-    let line = ui.text_style_height(&egui::TextStyle::Body);
-    let above = (STATUS_PADDING - panel_gap(world, context)).max(0.0);
-    let height = (line + above + STATUS_PADDING).min(available.height().max(0.0));
+    let font = status_font(ui, context);
+    let size = font.size;
+    let padding = status_padding(context);
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&font)).max(size);
+    let above = (padding - panel_gap(world, context)).max(0.0);
+    let height = (line + above + padding).min(available.height().max(0.0));
     let bar = egui::Rect::from_min_max(
         egui::pos2(available.left(), available.bottom() - height),
         available.max,
@@ -445,9 +467,10 @@ pub fn body(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
 
     let background = bedtime_ui::window_fill(world, context.surface, context.theme);
     ui.painter().rect_filled(bar, 0.0, background);
+    let inset = size.round();
     let content = egui::Rect::from_min_max(
-        egui::pos2(bar.left() + 10.0, bar.top() + above),
-        egui::pos2(bar.right() - 10.0, bar.bottom() - STATUS_PADDING),
+        egui::pos2(bar.left() + inset, bar.top() + above),
+        egui::pos2(bar.right() - inset, bar.bottom() - padding),
     );
     if content.is_positive() {
         let mut row = ui.new_child(
@@ -481,8 +504,8 @@ fn panel_gap(world: &World, context: &UiContext<'_>) -> f32 {
 }
 
 /// The room either side of a "·", and between the bar's zones.
-fn item_gap(context: &UiContext<'_>) -> f32 {
-    context.metrics.spacing[0] * 2.0
+fn item_gap(ui: &egui::Ui) -> f32 {
+    ui.spacing().item_spacing.x * 2.0
 }
 
 /// What separates pieces.
@@ -575,23 +598,18 @@ struct Measure<'a, 'c> {
 }
 
 impl Measure<'_, '_> {
-    fn font(&self) -> egui::FontId {
-        egui::TextStyle::Body.resolve(self.ui.style())
-    }
-
-    fn icon_side(&self) -> f32 {
-        self.context.metrics.font_size
-    }
-
     /// Room between neighbouring bits; a separator carries its own.
     fn spacing(&self) -> f32 {
-        self.context.metrics.spacing[0]
+        self.ui.spacing().item_spacing.x
     }
 
     fn galley(&self, piece: &StatusPiece, cut_to: Option<f32>) -> std::sync::Arc<egui::Galley> {
         let color = piece.tone.color(self.ui, self.context);
-        let mut job =
-            egui::text::LayoutJob::simple_singleline(piece.text.clone(), self.font(), color);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            piece.text.clone(),
+            status_font(self.ui, self.context),
+            color,
+        );
         if let Some(width) = cut_to {
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         }
@@ -600,16 +618,18 @@ impl Measure<'_, '_> {
 
     fn separator(&self) -> std::sync::Arc<egui::Galley> {
         let color = self.ui.visuals().weak_text_color();
-        self.ui
-            .painter()
-            .layout_no_wrap(SEPARATOR.into(), self.font(), color)
+        self.ui.painter().layout_no_wrap(
+            SEPARATOR.into(),
+            status_font(self.ui, self.context),
+            color,
+        )
     }
 
     fn width(&self, bit: &Bit) -> f32 {
         match bit {
             Bit::Text(piece) => self.galley(piece, None).size().x,
-            Bit::Spinner(_) | Bit::Icon(..) => self.icon_side(),
-            Bit::Separator => self.separator().size().x + 2.0 * item_gap(self.context),
+            Bit::Spinner(_) | Bit::Icon(..) => status_size(self.context),
+            Bit::Separator => self.separator().size().x + 2.0 * item_gap(self.ui),
         }
     }
 
@@ -839,7 +859,7 @@ fn notification_tone(level: NotificationLevel) -> Tone {
 }
 
 fn draw(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, content: egui::Rect) {
-    let gap = item_gap(context);
+    let gap = item_gap(ui);
     let mut left = content.left();
 
     for (index, item) in global_status(world).iter().enumerate() {
@@ -915,17 +935,18 @@ fn draw(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, content: egui
         && u == 0
     {
         let color = Tone::Weak.color(ui, context);
-        let font = egui::TextStyle::Body.resolve(ui.style());
+        let font = status_font(ui, context);
         let width = ui
             .painter()
-            .layout_no_wrap(name.clone(), font, color)
+            .layout_no_wrap(name.clone(), font.clone(), color)
             .size()
             .x
             .min(WIDEST_NAME);
         let spare = (content.right() - left) - panel_width - updates_width - gap * 2.0;
         if spare >= width + gap * 4.0 {
             let at = row(content.right() - width, width);
-            ui.put(at, Text::new(name).color(color).truncate().unselectable());
+            let text = egui::RichText::new(name).font(font).color(color);
+            ui.put(at, egui::Label::new(text).truncate().selectable(false));
             right = at.left() - gap * 2.0;
         }
     }
@@ -1003,11 +1024,7 @@ fn draw_global(
                 ui.painter()
                     .galley(egui::pos2(at.left(), top), galley, color);
             }
-            bit => {
-                let side = context.metrics.font_size;
-                let square = egui::Rect::from_center_size(at.center(), egui::vec2(side, side));
-                paint_bit(ui, context, bit, square);
-            }
+            bit => paint_bit(ui, context, bit, at.center()),
         }
         x += bit_width;
     }
@@ -1045,7 +1062,7 @@ fn global_tooltip(ui: &mut egui::Ui, context: &UiContext<'_>, index: usize, glob
                         Row::new().gap(Space::Xs).show(ui, |ui| {
                             let color = row.tone.color(ui, context);
                             if row.busy {
-                                ui.add(Spinner::new().size(Size::Md).color(color));
+                                ui.add(Spinner::new().color(color));
                             }
                             ui.add(Text::new(&row.value).color(color));
                         });
@@ -1118,11 +1135,7 @@ fn paint(ui: &mut egui::Ui, context: &UiContext<'_>, id: &str, shape: &Shape, re
                 ui.painter()
                     .galley(at.center() - dot.size() / 2.0, dot, color);
             }
-            bit => {
-                let side = context.metrics.font_size;
-                let square = egui::Rect::from_center_size(at.center(), egui::vec2(side, side));
-                paint_bit(ui, context, bit, square);
-            }
+            bit => paint_bit(ui, context, bit, at.center()),
         }
         x += width;
     }
@@ -1141,8 +1154,8 @@ fn paint(ui: &mut egui::Ui, context: &UiContext<'_>, id: &str, shape: &Shape, re
     }
 }
 
-/// A spinner or an icon, `rect` square.
-fn paint_bit(ui: &mut egui::Ui, context: &UiContext<'_>, bit: &Bit, rect: egui::Rect) {
+fn paint_bit(ui: &mut egui::Ui, context: &UiContext<'_>, bit: &Bit, center: egui::Pos2) {
+    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(status_size(context)));
     match bit {
         Bit::Spinner(tone) => {
             Spinner::new()

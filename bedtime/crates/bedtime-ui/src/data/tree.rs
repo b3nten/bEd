@@ -2,8 +2,9 @@
 //! Arrays and tables show their size; scalars their value, coloured by kind.
 //! Right-click copies a value (as JSON) or its path, or opens or closes all.
 use super::{Key, Kind, Value, path_text};
+use crate::ContextMenuExt as _;
+use crate::{Control, UiContext, egui, theme, theme::SyntaxPalette};
 use crate::{MenuItem, Separator, Space, Text};
-use crate::{UiContext, egui, theme, theme::SyntaxPalette};
 use std::{collections::HashSet, sync::Arc};
 
 /// Tables with more entries than this start closed.
@@ -157,7 +158,7 @@ fn draw(ui: &mut egui::Ui, context: &UiContext<'_>, tree: &mut DataTree) -> bool
     let p = &context.theme.palette;
     let muted = theme::color(p.muted);
     let row_height = crate::tree::row_height(context);
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let font = egui::FontId::monospace(Control::font(ui));
     let mut command = None;
     if rows.is_empty() {
         // A document that's a single scalar, or an empty container.
@@ -193,7 +194,7 @@ fn draw(ui: &mut egui::Ui, context: &UiContext<'_>, tree: &mut DataTree) -> bool
                             Command::Select(row.path.clone())
                         });
                     }
-                    response.context_menu(|ui| {
+                    response.context_menu_styled(|ui| {
                         if ui.add(MenuItem::new("Copy Value")).clicked() {
                             ui.ctx().copy_text(item.to_json());
                         }

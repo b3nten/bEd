@@ -11,6 +11,7 @@
 //! typed); the rows are the caller's, so sorting and every change are asked
 //! of it.
 use crate::db::{Input, Value};
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{MenuItem, Separator, Space, TextField};
 use bedtime_ui::{UiContext, egui, theme};
 
@@ -370,7 +371,7 @@ impl Grid {
                     {
                         self.start_editing(index, column, from.clone(), None);
                     }
-                    response.context_menu(|ui| {
+                    response.context_menu_styled(|ui| {
                         if let Some(from) = &cell.edit {
                             if ui.add(MenuItem::new("Edit")).clicked() {
                                 self.start_editing(index, column, from.clone(), None);
@@ -491,7 +492,7 @@ impl Grid {
                         None => Some((column, false)),
                     }));
                 }
-                response.context_menu(|ui| {
+                response.context_menu_styled(|ui| {
                     if ui.add(MenuItem::new("Sort Ascending")).clicked() {
                         asked.push(Asked::Sort(Some((column, false))));
                     }

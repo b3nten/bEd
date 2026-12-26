@@ -6,6 +6,7 @@
 use crate::{Appearance, DisplayMode, Lighting, ModelScene, ModelView, PreparedModel};
 use bedtime_document::DocumentModel;
 use bedtime_filesystem::{ByteModel, FileModel};
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{BuiltinIcon, Floating, UiContext, egui};
 use bedtime_ui::{Button, MenuItem, Separator, Space, Spinner, Submenu, Text, Tip};
 #[cfg(feature = "persistence")]
@@ -265,7 +266,7 @@ impl Panel for ModelPanel {
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| appearance_menu(ui, &mut view.appearance, ao));
         });
-        response.context_menu(|ui| {
+        response.context_menu_styled(|ui| {
             if ui.add(MenuItem::new("Frame All")).clicked() {
                 view.camera = None;
             }

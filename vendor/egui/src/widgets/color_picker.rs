@@ -138,10 +138,15 @@ fn color_button(ui: &mut Ui, srgba: [u8; 4], open: bool) -> Response {
     response
 }
 
-fn color_slider_1d(ui: &mut Ui, value: &mut f32, color_at: impl Fn(f32) -> Color32) -> Response {
+fn color_slider_1d(
+    ui: &mut Ui,
+    value: &mut f32,
+    color_at: impl Fn(f32) -> Color32,
+    width: f32,
+) -> Response {
     #![expect(clippy::identity_op)]
 
-    let desired_size = vec2(ui.spacing().slider_width, ui.spacing().interact_size.y);
+    let desired_size = vec2(width, ui.spacing().interact_size.y);
     let (rect, response) = ui.allocate_at_least(desired_size, Sense::click_and_drag());
 
     if let Some(mpos) = response.interact_pointer_pos() {
@@ -207,8 +212,9 @@ fn color_slider_2d(
     x_value: &mut f32,
     y_value: &mut f32,
     color_at: impl Fn(f32, f32) -> Color32,
+    width: f32,
 ) -> Response {
-    let desired_size = Vec2::splat(ui.spacing().slider_width);
+    let desired_size = vec2(width, width);
     let (rect, response) = ui.allocate_at_least(desired_size, Sense::click_and_drag());
 
     if let Some(mpos) = response.interact_pointer_pos() {
@@ -287,11 +293,12 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
         alpha
     };
 
-    match ui.style().visuals.numeric_color_space {
+    let numeric_width = match ui.style().visuals.numeric_color_space {
         NumericColorSpace::GammaByte => {
             let mut srgba_unmultiplied = Hsva::from(*hsvag).to_srgba_unmultiplied();
             // Only update if changed to avoid rounding issues.
-            if srgba_edit_ui(ui, &mut srgba_unmultiplied, alpha_control) {
+            let (edited, width) = srgba_edit_ui(ui, &mut srgba_unmultiplied, alpha_control);
+            if edited {
                 if is_additive_alpha(hsvag.a) {
                     let alpha = hsvag.a;
 
@@ -308,12 +315,14 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
                     *hsvag = HsvaGamma::from(Hsva::from_srgba_unmultiplied(srgba_unmultiplied));
                 }
             }
+            width
         }
 
         NumericColorSpace::Linear => {
             let mut rgba_unmultiplied = Hsva::from(*hsvag).to_rgba_unmultiplied();
             // Only update if changed to avoid rounding issues.
-            if rgba_edit_ui(ui, &mut rgba_unmultiplied, alpha_control) {
+            let (edited, width) = rgba_edit_ui(ui, &mut rgba_unmultiplied, alpha_control);
+            if edited {
                 if is_additive_alpha(hsvag.a) {
                     let alpha = hsvag.a;
 
@@ -335,10 +344,14 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
                     ));
                 }
             }
+            width
         }
-    }
+    };
 
-    let current_color_size = vec2(ui.spacing().slider_width, ui.spacing().interact_size.y);
+    // The colour controls fill the overlay: at least the configured width,
+    // and at least as wide as the numeric row that sets the overlay's width.
+    let width = ui.spacing().slider_width.max(numeric_width);
+    let current_color_size = vec2(width, ui.spacing().interact_size.y);
     show_srgba_unmultiplied(
         ui,
         Hsva::from(*hsvag).to_srgba_unmultiplied(),
@@ -369,24 +382,29 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
     let HsvaGamma { h, s, v, a: _ } = hsvag;
 
     if false {
-        color_slider_1d(ui, s, |s| HsvaGamma { s, ..opaque }.into()).on_hover_text("Saturation");
+        color_slider_1d(ui, s, |s| HsvaGamma { s, ..opaque }.into(), width).on_hover_text("Saturation");
     }
 
     if false {
-        color_slider_1d(ui, v, |v| HsvaGamma { v, ..opaque }.into()).on_hover_text("Value");
+        color_slider_1d(ui, v, |v| HsvaGamma { v, ..opaque }.into(), width).on_hover_text("Value");
     }
 
-    color_slider_2d(ui, s, v, |s, v| HsvaGamma { s, v, ..opaque }.into());
+    color_slider_2d(ui, s, v, |s, v| HsvaGamma { s, v, ..opaque }.into(), width);
 
-    color_slider_1d(ui, h, |h| {
-        HsvaGamma {
-            h,
-            s: 1.0,
-            v: 1.0,
-            a: 1.0,
-        }
-        .into()
-    })
+    color_slider_1d(
+        ui,
+        h,
+        |h| {
+            HsvaGamma {
+                h,
+                s: 1.0,
+                v: 1.0,
+                a: 1.0,
+            }
+            .into()
+        },
+        width,
+    )
     .on_hover_text("Hue");
 
     let additive = is_additive_alpha(hsvag.a);
@@ -400,9 +418,9 @@ fn color_picker_hsvag_2d(ui: &mut Ui, hsvag: &mut HsvaGamma, alpha: Alpha) {
             if is_additive_alpha(*a) {
                 *a = 0.5; // was additive, but isn't allowed to be
             }
-            color_slider_1d(ui, a, |a| HsvaGamma { a, ..opaque }.into()).on_hover_text("Alpha");
+            color_slider_1d(ui, a, |a| HsvaGamma { a, ..opaque }.into(), width).on_hover_text("Alpha");
         } else if !additive {
-            color_slider_1d(ui, a, |a| HsvaGamma { a, ..opaque }.into()).on_hover_text("Alpha");
+            color_slider_1d(ui, a, |a| HsvaGamma { a, ..opaque }.into(), width).on_hover_text("Alpha");
         }
     }
 }
@@ -420,14 +438,14 @@ fn input_type_button_ui(ui: &mut Ui) {
 /// Alpha's `DragValue` is hidden when `Alpha::Opaque`.
 ///
 /// Returns `true` on change.
-fn srgba_edit_ui(ui: &mut Ui, [r, g, b, a]: &mut [u8; 4], alpha: Alpha) -> bool {
+fn srgba_edit_ui(ui: &mut Ui, [r, g, b, a]: &mut [u8; 4], alpha: Alpha) -> (bool, f32) {
     let mut edited = false;
 
-    ui.horizontal(|ui| {
+    let response = ui.horizontal(|ui| {
         input_type_button_ui(ui);
 
         if ui
-            .button("📋")
+            .button("Copy")
             .on_hover_text("Click to copy color values")
             .clicked()
         {
@@ -445,14 +463,14 @@ fn srgba_edit_ui(ui: &mut Ui, [r, g, b, a]: &mut [u8; 4], alpha: Alpha) -> bool 
         }
     });
 
-    edited
+    (edited, response.response.rect.width())
 }
 
 /// Shows 4 `DragValue` widgets to be used to edit the RGBA f32 values.
 /// Alpha's `DragValue` is hidden when `Alpha::Opaque`.
 ///
 /// Returns `true` on change.
-fn rgba_edit_ui(ui: &mut Ui, [r, g, b, a]: &mut [f32; 4], alpha: Alpha) -> bool {
+fn rgba_edit_ui(ui: &mut Ui, [r, g, b, a]: &mut [f32; 4], alpha: Alpha) -> (bool, f32) {
     fn drag_value(ui: &mut Ui, prefix: &str, value: &mut f32) -> Response {
         DragValue::new(value)
             .speed(0.003)
@@ -464,11 +482,11 @@ fn rgba_edit_ui(ui: &mut Ui, [r, g, b, a]: &mut [f32; 4], alpha: Alpha) -> bool 
 
     let mut edited = false;
 
-    ui.horizontal(|ui| {
+    let response = ui.horizontal(|ui| {
         input_type_button_ui(ui);
 
         if ui
-            .button("📋")
+            .button("Copy")
             .on_hover_text("Click to copy color values")
             .clicked()
         {
@@ -487,7 +505,7 @@ fn rgba_edit_ui(ui: &mut Ui, [r, g, b, a]: &mut [f32; 4], alpha: Alpha) -> bool 
         }
     });
 
-    edited
+    (edited, response.response.rect.width())
 }
 
 /// Shows a color picker where the user can change the given [`Hsva`] color.

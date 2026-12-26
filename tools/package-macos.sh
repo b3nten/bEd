@@ -78,6 +78,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 <key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key>
+<string>Programs you run in bEd’s integrated terminal may use the microphone to record audio or transcribe speech.</string>
 </dict></plist>
 EOF
 plutil -lint "$app/Contents/Info.plist" >/dev/null

@@ -65,6 +65,23 @@ so hovering an unselected dropdown item shifted its text by one point and
 changed its natural width by two points. Hidden and visible frames now use the
 same geometry; color transitions still run normally.
 
+## Button text style and color-picker width
+
+`Style::button_style` now resolves the button text font from
+`TextStyle::Button` instead of the general body text style. Upstream's default
+`Button` and `Body` sizes are equal, so upstream behaviour is unchanged; an
+application that sizes buttons separately from body text (bedtime-ui keeps
+controls at 0.85× body text) now gets that size in native buttons, submenu
+headers and other egui `Button` widgets as well as its own.
+
+The 2D color picker measures its numeric RGBA row first and uses the wider of
+`spacing.slider_width` and that row for the selected-color swatch, the 2D
+picker and every 1D slider. A popup whose width is set by the numeric row no
+longer leaves its colour controls narrower than the overlay. Callers that set
+a larger `slider_width` keep their chosen width. Its copy-values button says
+"Copy" instead of a clipboard emoji, which is missing from the bundled
+monochrome UI font.
+
 ## Popup opening motion
 
 `Popup::show` owns opening motion for native menus, submenus, ComboBoxes,

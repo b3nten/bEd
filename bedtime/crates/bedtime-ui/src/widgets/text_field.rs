@@ -1,4 +1,3 @@
-use super::Button;
 use crate::{BuiltinIcon, IconSource, ambient, caret, motion, theme, tokens::*};
 
 /// A line of text to edit.
@@ -15,7 +14,6 @@ pub struct TextField<'a> {
     hint: String,
     label: String,
     icon: Option<IconSource>,
-    size: Size,
     width: Option<f32>,
     height: Option<f32>,
     trailing: f32,
@@ -39,7 +37,6 @@ impl<'a> TextField<'a> {
             hint: String::new(),
             label: String::new(),
             icon: None,
-            size: Size::default(),
             width: None,
             height: None,
             trailing: 0.0,
@@ -85,17 +82,13 @@ impl<'a> TextField<'a> {
         self.icon = Some(icon.into());
         self
     }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
-    }
     /// This wide, in points (egui's text edit width, unless set).
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
     }
-    /// This tall, in points, rather than as tall as its size's controls (a
-    /// field that stands in a table's cell).
+    /// This tall, in points, rather than as tall as a control (a field that
+    /// stands in a table's cell).
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
@@ -160,9 +153,9 @@ impl<'a> TextField<'a> {
 impl egui::Widget for TextField<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = self.size.font(ui);
-        let padding = self.size.padding(ui);
-        let height = self.height.unwrap_or_else(|| self.size.height(ui));
+        let font_size = Control::font(ui);
+        let padding = Control::padding(ui);
+        let height = self.height.unwrap_or_else(|| Control::height(ui));
         let available = ui.available_width();
         let width = if self.fill_width {
             super::fill_width(ui, ui.spacing().text_edit_width)
@@ -215,7 +208,7 @@ impl egui::Widget for TextField<'_> {
         let mut inner = rect.shrink2(egui::vec2(inset, 0.0));
         inner.max.x -= self.trailing;
         if let Some(icon) = &self.icon {
-            let side = font_size;
+            let side = Control::icon(ui);
             let pixels = (side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
             let texture = services.icons.lock().unwrap().texture(icon, pixels);
             if let Some(texture) = texture {
@@ -232,7 +225,7 @@ impl egui::Widget for TextField<'_> {
             inner.min.x += side + gap;
         }
         let clear = (self.clearable && !self.text.is_empty()).then(|| {
-            let side = Size::Sm.height(ui).min(height - 4.0);
+            let side = Control::height(ui).min(height);
             let at = egui::Rect::from_center_size(
                 egui::pos2(rect.right() - 2.0 - side / 2.0, rect.center().y),
                 egui::Vec2::splat(side),
@@ -297,10 +290,32 @@ impl egui::Widget for TextField<'_> {
             });
         }
         if let Some(at) = clear {
-            let button = Button::icon_only(BuiltinIcon::Close, "Clear")
-                .size(Size::Sm)
-                .ghost();
-            if ui.put(at, button).clicked() {
+            // No frame: just a quiet glyph that brightens under the pointer.
+            let clear_response = ui.interact(at, id.with("clear"), egui::Sense::click());
+            clear_response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Clear")
+            });
+            let target = if clear_response.hovered() || clear_response.has_focus() {
+                1.0
+            } else {
+                0.0
+            };
+            let hover = motion::scalar(
+                ui.ctx(),
+                clear_response.id.with("hover"),
+                target,
+                target,
+                services.motion,
+            );
+            let ink = theme::color(theme::mix(p.muted, p.text, hover));
+            services.icons.lock().unwrap().paint(
+                ui.painter(),
+                &BuiltinIcon::Close.into(),
+                at.center(),
+                Control::icon(ui),
+                ink,
+            );
+            if clear_response.clicked() {
                 self.text.clear();
                 response.mark_changed();
                 ui.memory_mut(|memory| memory.request_focus(id));

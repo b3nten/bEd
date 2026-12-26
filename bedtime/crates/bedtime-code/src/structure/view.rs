@@ -5,9 +5,10 @@ use super::{
     symbols::{self, Category},
 };
 use crate::syntax::{AnalysisStatus, DocumentSyntax, Observation, ObservationKey};
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::Tip;
 use bedtime_ui::{BuiltinIcon, UiContext, egui, tree};
-use bedtime_ui::{Button, MenuButton, MenuItem, Separator, Size, Space, Text, TextField};
+use bedtime_ui::{Button, Control, MenuButton, MenuItem, Separator, Space, Text, TextField};
 use bedtime_workbench::{BedtimeWorldExt, DocumentReference, PanelPresentation};
 use bevy::prelude::*;
 use std::ops::Range;
@@ -258,7 +259,7 @@ fn toolbar(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
-                    let tool = |icon, name: &str| Button::icon_only(icon, name).small().ghost();
+                    let tool = |icon, name: &str| Button::icon_only(icon, name).ghost();
                     let options = MenuButton::new(tool(BuiltinIcon::Sliders, "Structure options"))
                         .keep_open()
                         .min_width(220.0)
@@ -361,7 +362,6 @@ fn toolbar(
                             .id(filter_id)
                             .hint("Filter")
                             .label("Filter")
-                            .size(Size::Sm)
                             .fill_width()
                             .focus(focus)
                             .select(focus.then_some(end..end)),
@@ -741,7 +741,7 @@ fn draw_rows(
 /// after the name (its parameters, its type) shows only in the tooltip.
 fn paint_matches(
     ui: &egui::Ui,
-    context: &UiContext<'_>,
+    _context: &UiContext<'_>,
     rect: egui::Rect,
     depth: usize,
     label: &str,
@@ -754,9 +754,9 @@ fn paint_matches(
     // Laid out as `tree::paint_row` lays out a name after an icon, so the
     // characters land on its.
     let x = rect.left() + tree::INSET + depth as f32 * tree::INDENT;
-    let side = context.metrics.font_size.min(18.0);
+    let side = Control::icon(ui);
     let name_x = x + 18.0 + side + 5.0;
-    let font = egui::FontId::proportional(context.metrics.font_size);
+    let font = egui::FontId::proportional(Control::font(ui));
     let mut job = egui::text::LayoutJob::default();
     let marked: std::collections::HashSet<usize> = matched.iter().copied().collect();
     for (at, c) in label.chars().enumerate() {
@@ -792,7 +792,7 @@ fn row_menu(
 ) {
     let outline = &observation.outline;
     let node = &outline[index];
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         if ui.add(MenuItem::new("Go to")).clicked() {
             intents.list.push(Intent::Reveal(node.id, Reveal::Focus));
             ui.close();

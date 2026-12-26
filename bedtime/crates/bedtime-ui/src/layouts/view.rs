@@ -4,6 +4,7 @@ use super::{Layouts, LayoutsRef, LayoutsWorldExt};
 use super::{
     geometry, *, {GeometrySnapshot, plan_tab_geometry},
 };
+use crate::ContextMenuExt as _;
 use crate::Tip;
 use crate::{MenuItem, Text};
 use crate::{
@@ -16,6 +17,11 @@ use std::{collections::HashMap, sync::Arc};
 const PANEL_BORDER_WIDTH: f32 = 1.0;
 /// Longer titles are shortened in the middle.
 const MAX_TAB_WIDTH: f32 = 210.0;
+
+/// An area's tab bar: one control row, with a little room above and below.
+fn tab_bar_height(metrics: &crate::Metrics) -> f32 {
+    crate::theme::control_height(metrics) + 6.0
+}
 
 fn allows_panel_edit(settings: LayoutSurface, edit: &LayoutEdit) -> bool {
     match edit {
@@ -1275,7 +1281,7 @@ fn draw(
             .unwrap();
         let show_tabs = shows_tab_bar(settings.tab_bar, group.tabs.len(), areas);
         let bar_height = if show_tabs {
-            frame.metrics.font_size + 15.0
+            tab_bar_height(frame.metrics)
         } else {
             0.0
         };
@@ -1309,7 +1315,7 @@ fn draw(
                 edits.push(LayoutEdit::FocusArea(group.entity));
             }
             if !state.suppress_context && settings.panel_closure {
-                response.context_menu(|ui| {
+                response.context_menu_styled(|ui| {
                     if ui.add(MenuItem::new("Close area")).clicked() {
                         edits.push(LayoutEdit::CloseArea(group.entity));
                         ui.close();
@@ -1325,7 +1331,7 @@ fn draw(
             floating_restore = Some(restore_rect(
                 Rect::from_corners(
                     s.min,
-                    Vec2::new(s.max.x, s.min.y + frame.metrics.font_size + 15.0),
+                    Vec2::new(s.max.x, s.min.y + tab_bar_height(frame.metrics)),
                 ),
                 restore_margin,
             ));
@@ -1353,7 +1359,8 @@ fn draw(
             bar
         };
         let tabs_min = bar.min;
-        let font = egui::FontId::proportional(frame.metrics.font_size);
+        let font = egui::FontId::proportional(crate::theme::control_font(frame.metrics));
+        let icon_side = crate::theme::control_icon(frame.metrics);
         let labels: Vec<_> = group
             .tabs
             .iter()
@@ -1362,7 +1369,7 @@ fn draw(
                 let extra = 37.0
                     + if t.dirty { 8.0 } else { 0.0 }
                     + if t.icon.is_some() {
-                        frame.metrics.font_size + 5.0
+                        icon_side + 5.0
                     } else {
                         0.0
                     };
@@ -1412,7 +1419,7 @@ fn draw(
             tabs_min,
             bar.max + Vec2::Y / frame.ui.ctx().pixels_per_point(),
         )));
-        for (tab, galley, width, elided) in labels {
+        for (tab, galley, width, _elided) in labels {
             let target = Rect::from_corners(
                 Vec2::new(x, bar.min.y + PANEL_BORDER_WIDTH),
                 Vec2::new(
@@ -1462,9 +1469,6 @@ fn draw(
                 )
             });
             let hovered = response.hovered();
-            if elided && hovered {
-                response.clone().on_hover_text(&tab.title);
-            }
             let pressed = response.is_pointer_button_down_on()
                 && frame
                     .ui
@@ -1502,7 +1506,7 @@ fn draw(
             let text_x = position.min.x
                 + 8.0
                 + if tab.icon.is_some() {
-                    frame.metrics.font_size + 5.0
+                    icon_side + 5.0
                 } else {
                     0.0
                 };
@@ -1522,11 +1526,8 @@ fn draw(
                 frame.ui.set_clip_rect(tabs_painter.clip_rect());
                 frame.icon_at(
                     icon,
-                    [
-                        position.min.x + 8.0,
-                        bar.center().y - frame.metrics.font_size * 0.5,
-                    ],
-                    frame.metrics.font_size,
+                    [position.min.x + 8.0, bar.center().y - icon_side * 0.5],
+                    icon_side,
                 );
                 frame.ui.set_clip_rect(clip);
             }
@@ -1586,7 +1587,7 @@ fn draw(
                 }
             }
             if !state.suppress_context && settings.panel_closure {
-                response.context_menu(|ui| {
+                response.context_menu_styled(|ui| {
                     let at = group
                         .tabs
                         .iter()
@@ -2221,7 +2222,7 @@ fn show_zoom(
     let text = format!("{:.0}%", PanelZoom::of(world, panel) * 100.0);
     let galley = ui.painter().layout_no_wrap(
         text,
-        egui::FontId::proportional(metrics.font_size),
+        egui::FontId::proportional(crate::theme::control_font(metrics)),
         crate::theme::color(palette.text).gamma_multiply(opacity),
     );
     let padding = egui::vec2(metrics.padding[0], metrics.padding[1]);
@@ -2246,6 +2247,16 @@ fn show_zoom(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tab_bars_use_the_control_size() {
+        let metrics = crate::Metrics::default();
+        assert_eq!(
+            super::tab_bar_height(&metrics),
+            crate::theme::control_height(&metrics) + 6.0
+        );
+        assert!(crate::theme::control_font(&metrics) < metrics.font_size);
+    }
+
     #[test]
     fn a_lone_panel_can_drop_its_tab_bar_and_background() {
         use super::{AreaBackground as B, TabBarVisibility as T, *};

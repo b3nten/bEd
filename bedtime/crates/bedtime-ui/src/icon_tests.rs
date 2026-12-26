@@ -192,6 +192,69 @@ fn requested_sizes_and_dpi_get_exact_rasters_without_repeated_uploads() {
     );
 }
 
+#[test]
+fn button_icons_use_the_titlebar_raster_on_whole_pixels() {
+    let app = app(AssetPlugin::default());
+    let theme = std::sync::Arc::new(Theme::dark());
+    let metrics = Metrics::default();
+    for density in [1.0, 1.25, 2.0] {
+        let mut ctx = egui::Context::default();
+        ctx.set_pixels_per_point(density);
+        theme.apply(&metrics, &ctx);
+        let icons = std::sync::Arc::new(Mutex::new(IconCache::default()));
+        ambient::install(&ctx, theme.clone(), MotionPolicy::default(), icons.clone());
+        let context = UiContext {
+            theme: &theme,
+            metrics: &metrics,
+            motion: MotionPolicy::default(),
+            view: Entity::PLACEHOLDER,
+            surface: Entity::PLACEHOLDER,
+            icons: &icons,
+        };
+        for pass in 0..2 {
+            prepare(
+                &mut icons.lock().unwrap(),
+                &mut ctx,
+                &app,
+                None,
+                (metrics.font_size * density).ceil() as u32,
+            );
+            let mut output = ctx.run_ui(default(), |ui| {
+                ui.add_space(0.25);
+                context.frame(ui).icon_ink_button(BuiltinIcon::Folder, 16.0);
+                ui.add(Button::icon_only(BuiltinIcon::Folder, "Folder").ghost());
+                ui.add(Button::new("Files").icon(BuiltinIcon::Folder));
+                ui.add(Button::icon_only(BuiltinIcon::Folder, "Folder").ghost());
+                ui.add(Button::icon_only(BuiltinIcon::Folder, "Folder"));
+            });
+            output.textures_delta.clear();
+            if pass == 0 {
+                continue;
+            }
+            let meshes: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|paint| match &paint.shape {
+                    egui::Shape::Mesh(mesh) => Some(mesh),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(meshes.len(), 5);
+            assert_eq!(meshes[0].texture_id, meshes[1].texture_id);
+            assert_eq!(meshes[0].texture_id, meshes[2].texture_id);
+            for mesh in meshes {
+                let bounds = mesh.calc_bounds();
+                let size = ctx.tex_manager().read().meta(mesh.texture_id).unwrap().size;
+                for axis in 0..2 {
+                    let start = bounds.min[axis] * density;
+                    assert!((start - start.round()).abs() < 0.001);
+                    assert!((bounds.size()[axis] * density - size[axis] as f32).abs() < 0.001);
+                }
+            }
+        }
+    }
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

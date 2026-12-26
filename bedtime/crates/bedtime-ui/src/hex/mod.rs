@@ -2,7 +2,8 @@
 //! a find bar (bytes like "89 50 4E 47", or text), go to offset, a position
 //! label and a menu copying the selection as hex, text or its offset
 //! (`HexViewer`). Only the rows on screen are drawn.
-use crate::{Floating, UiContext, egui, theme};
+use crate::ContextMenuExt as _;
+use crate::{Control, Floating, UiContext, egui, theme};
 use crate::{MenuItem, Separator, Space};
 
 mod view;
@@ -84,7 +85,7 @@ fn draw(
 ) {
     let len = bytes.len() as u64;
     let colors = HexColors::from_theme(context.theme);
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let font = egui::FontId::monospace(Control::font(ui));
     let id = ui.id().with("bedtime.hex");
     let rect = ui.available_rect_before_wrap();
     let row_height = (font.size * 1.45).round();
@@ -114,7 +115,9 @@ fn draw(
         ui.ctx().copy_text(copy_hex(bytes, hex.view.selection(len)));
     }
     let mut frame = context.frame(ui);
-    output.response.context_menu(|ui| menu(ui, hex, bytes));
+    output
+        .response
+        .context_menu_styled(|ui| menu(ui, hex, bytes));
     // Where the cursor is, and how much is selected.
     let selection = hex.view.selection(len);
     let position = match selection.end - selection.start {

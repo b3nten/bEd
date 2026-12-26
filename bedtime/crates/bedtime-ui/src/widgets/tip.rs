@@ -23,14 +23,11 @@ pub trait Tip: Sized {
 impl Tip for egui::Response {
     fn tip_ui(self, draw: impl FnOnce(&mut egui::Ui)) -> Self {
         let style = self.ctx.global_style();
-        // Padded by the text's size, so it grows with the zoom.
         let font = egui::TextStyle::Body.resolve(&style).size;
-        let padding =
-            egui::Margin::symmetric((font * 0.75).round() as i8, (font * 0.6).round() as i8);
-        let mut tooltip = egui::Tooltip::for_enabled(&self).gap((font * 0.25).round());
-        tooltip.popup = tooltip
-            .popup
-            .frame(egui::Frame::popup(&style).inner_margin(padding));
+        let gap = crate::theme::popup_gap(font);
+        // Frame::popup uses the theme's menu margin, the same padding as
+        // menus and egui's own tooltips.
+        let tooltip = egui::Tooltip::for_enabled(&self).gap(gap);
         tooltip.show(draw);
         self
     }

@@ -34,7 +34,7 @@ impl Trail {
 
 /// The strip's height.
 pub(crate) fn height(context: &UiContext<'_>) -> f32 {
-    (context.metrics.font_size + 8.0).max(22.0)
+    bedtime_ui::theme::control_height(context.metrics)
 }
 
 /// Draw `panel`'s breadcrumbs at the top of `ui` (the strip below the
@@ -93,6 +93,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>
         let index = trail.path[at - 1];
         let node = &outline[index];
         egui::Popup::menu(crumb)
+            .style(bedtime_ui::theme::menu_style)
             .align(egui::RectAlign::TOP_START)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {

@@ -6,8 +6,9 @@ use crate::{
     refresh_columns, refresh_rows,
 };
 use bedtime_filesystem::{EntryKind, operations::Operation};
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{
-    Breadcrumbs, BuiltinIcon, MenuItem, Segmented, Select, Separator, Size, Space, Submenu, Text,
+    Breadcrumbs, BuiltinIcon, MenuItem, Segmented, Select, Separator, Space, Submenu, Text,
     TextField, Tone, UiContext, egui, theme::color, tree,
 };
 use bedtime_workbench::{
@@ -411,7 +412,7 @@ fn draw_tree(
         egui::Id::new((panel, "background")),
         egui::Sense::click(),
     );
-    background.context_menu(|ui| {
+    background.context_menu_styled(|ui| {
         folder_menu(ui, root, &mut view.naming, intents);
         filter_menu(ui, filter, mode, intents);
     });
@@ -548,7 +549,7 @@ fn draw_tree(
                 };
                 view.menu = Some((row.path.clone(), viewers));
             }
-            response.context_menu(|ui| {
+            response.context_menu_styled(|ui| {
                 let viewers = view
                     .menu
                     .as_ref()
@@ -959,16 +960,12 @@ fn footer(
     };
     let mut mode = shown.mode;
     // Wide enough for the switch and some of the breadcrumb beside it.
-    let wide = rect.width() >= Size::Sm.font(&ui) * 24.0;
+    let wide = rect.width() >= bedtime_ui::Control::font(&ui) * 24.0;
     let switch = if wide {
-        ui.add(
-            Segmented::with(&mut mode, &modes, label)
-                .size(Size::Sm)
-                .hover(tip),
-        )
-        .rect
+        ui.add(Segmented::with(&mut mode, &modes, label).hover(tip))
+            .rect
     } else {
-        ui.add(Select::with(&mut mode, &modes, label).size(Size::Sm))
+        ui.add(Select::with(&mut mode, &modes, label))
             .on_hover_text("How files show")
             .rect
     };

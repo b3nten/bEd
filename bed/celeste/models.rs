@@ -1,0 +1,611 @@
+//! Choosing a model (and reasoning) or a worker model: what Celeste calls
+//! `/model` and `/worker`, as a searchable modal instead of slash commands.
+//!
+//! Choices come from the server: configured providers, their agent models,
+//! and the user's favourites and current selection. Nothing here talks to the
+//! server; the panel sends the chosen [`ModelConfig`] (or favourite change) as
+//! an intent.
+use bedtime::ui::{
+    BuiltinIcon, Button, Row, Space, Spinner, Text, TextField, Tip as _, Tone, UiContext, egui,
+    theme,
+};
+use bevy::prelude::Entity;
+use celeste_client::{ModelConfig, ProviderInfo};
+use celeste_core::Reasoning;
+use std::collections::HashSet;
+
+use crate::celeste::worker::Catalog;
+
+/// One selectable model and the reasoning levels it allows.
+pub struct ModelEntry {
+    pub config: ModelConfig,
+    pub favourite: bool,
+    pub levels: Vec<Option<Reasoning>>,
+    pub hint: String,
+    pub current: bool,
+    pub budget: bool,
+}
+
+impl ModelEntry {
+    /// Step through the allowed reasoning levels, wrapping around.
+    pub fn cycle(&mut self, direction: isize) {
+        if self.levels.is_empty() {
+            return;
+        }
+        let current = self
+            .levels
+            .iter()
+            .position(|level| *level == self.config.reasoning)
+            .unwrap_or(0);
+        let next = (current as isize + direction).rem_euclid(self.levels.len() as isize) as usize;
+        self.config.reasoning = self.levels[next];
+    }
+}
+
+/// A token budget being typed for an entry that accepts one.
+pub struct BudgetPrompt {
+    pub entry: usize,
+    pub text: String,
+    pub error: Option<String>,
+}
+
+/// The modal's state, kept by the chat panel while it is open.
+pub struct ModelPicker {
+    pub worker: bool,
+    pub query: String,
+    pub entries: Vec<ModelEntry>,
+    pub version: u64,
+    pub focus_search: bool,
+    pub budget: Option<BudgetPrompt>,
+}
+
+impl ModelPicker {
+    pub fn new(
+        worker: bool,
+        current: Option<&ModelConfig>,
+        providers: &[ProviderInfo],
+        favourites: &[ModelConfig],
+        version: u64,
+    ) -> Self {
+        Self {
+            worker,
+            query: String::new(),
+            entries: entries(worker, current, providers, favourites),
+            version,
+            focus_search: true,
+            budget: None,
+        }
+    }
+
+    /// Rebuild the choices when the server's catalog or preferences changed.
+    pub fn sync(
+        &mut self,
+        current: Option<&ModelConfig>,
+        providers: &[ProviderInfo],
+        favourites: &[ModelConfig],
+        version: u64,
+    ) {
+        if self.version == version {
+            return;
+        }
+        self.version = version;
+        self.entries = entries(self.worker, current, providers, favourites);
+        self.budget = None;
+    }
+
+    /// Indices of entries that fit what's typed, in their original order.
+    pub fn filtered(&self) -> Vec<usize> {
+        let query = self.query.trim().to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                if words.is_empty() {
+                    return true;
+                }
+                let full =
+                    format!("{}:{}", entry.config.provider, entry.config.model).to_lowercase();
+                words.iter().all(|word| full.contains(word))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// A `provider:model` typed into the search field, when it isn't already
+    /// one of the listed models.
+    pub fn manual(&self) -> Option<ModelConfig> {
+        let config = parse_model(&self.query)?;
+        let listed = self
+            .entries
+            .iter()
+            .any(|entry| entry.config.same_model(&config));
+        (!listed).then_some(config)
+    }
+}
+
+/// Build the picker's entries: favourites, the current choice, then the
+/// catalog, each model once.
+pub fn entries(
+    _worker: bool,
+    current: Option<&ModelConfig>,
+    providers: &[ProviderInfo],
+    favourites: &[ModelConfig],
+) -> Vec<ModelEntry> {
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    let catalog = providers.iter().flat_map(|provider| {
+        provider.models.iter().map(move |model| ModelConfig {
+            provider: provider.id.clone(),
+            model: model.clone(),
+            reasoning: None,
+        })
+    });
+    for mut config in favourites
+        .iter()
+        .cloned()
+        .chain(current.cloned())
+        .chain(catalog)
+    {
+        let key = (config.provider.clone(), config.model.clone());
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let saved = favourites.iter().find(|f| f.same_model(&config));
+        let details = providers
+            .iter()
+            .find(|provider| provider.id == config.provider)
+            .and_then(|provider| provider.details.get(&config.model));
+        let allows = |level: Reasoning| details.is_none_or(|details| details.allows(level));
+        let is_current = current.is_some_and(|active| active.same_model(&config));
+        if is_current {
+            config.reasoning = current.and_then(|active| active.reasoning);
+        } else {
+            config.reasoning = config.reasoning.filter(|level| allows(*level));
+        }
+        let mut levels = vec![None];
+        for level in [
+            Reasoning::Off,
+            Reasoning::Low,
+            Reasoning::Medium,
+            Reasoning::High,
+            Reasoning::Max,
+        ] {
+            if allows(level) {
+                levels.push(Some(level));
+            }
+        }
+        if matches!(config.reasoning, Some(Reasoning::Budget(_))) {
+            levels.push(config.reasoning);
+        }
+        let hint = details.map_or_else(
+            || config.provider.clone(),
+            |details| format!("{} · {}", config.provider, details.hint()),
+        );
+        entries.push(ModelEntry {
+            config,
+            favourite: saved.is_some(),
+            levels,
+            hint,
+            current: is_current,
+            budget: allows(Reasoning::Budget(1)),
+        });
+    }
+    entries
+}
+
+/// `provider:model` typed by hand.
+pub fn parse_model(text: &str) -> Option<ModelConfig> {
+    let text = text.trim();
+    let (provider, model) = text.split_once(':')?;
+    if provider.is_empty()
+        || model.is_empty()
+        || text.contains(char::is_whitespace)
+        || text.contains(char::is_control)
+        || model.starts_with([':', '/'])
+    {
+        return None;
+    }
+    Some(ModelConfig {
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        reasoning: None,
+    })
+}
+
+pub fn short_name(model: &str) -> &str {
+    model.rsplit('/').next().unwrap_or(model)
+}
+
+pub fn reasoning_label(reasoning: Option<Reasoning>) -> String {
+    reasoning.map_or_else(|| "default".to_owned(), |level| level.to_string())
+}
+
+/// `provider model reasoning`, as the chat header shows the current choice.
+pub fn label(config: &ModelConfig) -> String {
+    format!(
+        "{} {} {}",
+        config.provider,
+        short_name(&config.model),
+        reasoning_label(config.reasoning)
+    )
+}
+
+/// The context usage, as a percentage of the model's window when known, or
+/// the raw token total.
+pub fn context_label(context: &crate::celeste::state::Context, window: Option<u32>) -> String {
+    use crate::celeste::state::Context;
+    let (used, prefix) = match context {
+        Context::Unknown => return String::new(),
+        Context::Compacted(None) => return "context compacted".into(),
+        Context::Compacted(Some(used)) => (u64::from(*used), "~"),
+        Context::Reported(usage) => (
+            u64::from(usage.input_tokens) + u64::from(usage.output_tokens),
+            "",
+        ),
+    };
+    if let Some(limit) = window.filter(|&limit| limit > 0) {
+        let ratio = (used as f64 / f64::from(limit)).clamp(0.0, 1.0);
+        format!("{prefix}{:.0}% context", ratio * 100.0)
+    } else {
+        format!("{prefix}{used} tokens")
+    }
+}
+
+/// What the picker asks for when the user clicks something.
+pub enum PickerOutcome {
+    /// A model (or `None` to disable workers, for the worker picker).
+    Chosen(Option<ModelConfig>),
+    Favourite {
+        config: ModelConfig,
+        favourite: bool,
+    },
+    Cancelled,
+}
+
+/// What the picker needs from the panel and server.
+pub struct PickerView<'a> {
+    pub panel: Entity,
+    pub catalog: Option<&'a Catalog>,
+    pub catalog_version: u64,
+    pub current: Option<ModelConfig>,
+}
+
+/// Draw the picker as a modal over the panel.
+pub fn draw(
+    ui: &mut egui::Ui,
+    _context: &UiContext<'_>,
+    picker: &mut ModelPicker,
+    view: PickerView<'_>,
+) -> Option<PickerOutcome> {
+    if let Some(catalog) = view.catalog {
+        picker.sync(
+            view.current.as_ref(),
+            &catalog.providers,
+            &catalog.preferences.favourites,
+            view.catalog_version,
+        );
+    }
+    let ctx = ui.ctx().clone();
+    let frame = theme::dialog_frame(&ctx.global_style());
+    let title = if picker.worker {
+        "Worker model"
+    } else {
+        "Model"
+    };
+    let panel = view.panel;
+    let mut outcome = None;
+    let response = egui::Modal::new(egui::Id::new((panel, "celeste-model-picker")))
+        .frame(frame)
+        .show(&ctx, |ui| {
+            ui.set_width(560.0);
+            ui.add(Text::heading(title));
+            ui.add_space(Space::Xs.px(ui));
+            let search_id = egui::Id::new((panel, "celeste-model-search"));
+            if picker.focus_search {
+                ui.memory_mut(|memory| memory.request_focus(search_id));
+                picker.focus_search = false;
+            }
+            ui.add(
+                TextField::new(&mut picker.query)
+                    .id(search_id)
+                    .hint("Search models, or type provider:model")
+                    .icon(BuiltinIcon::Search)
+                    .fill_width(),
+            );
+            ui.add_space(Space::Sm.px(ui));
+            if view.catalog.is_none() {
+                Row::new().show(ui, |ui| {
+                    ui.add(Spinner::new());
+                    ui.add(Text::caption("Loading models…").muted());
+                });
+                return;
+            }
+            let shown = picker.filtered();
+            egui::ScrollArea::vertical()
+                .id_salt((panel, "celeste-model-list"))
+                .max_height(340.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if picker.worker {
+                        Row::new().gap(Space::Xs).show(ui, |ui| {
+                            if ui.add(Button::new("None").ghost()).clicked() {
+                                outcome = Some(PickerOutcome::Chosen(None));
+                            }
+                            ui.add(Text::caption("Disable workers").muted());
+                        });
+                    }
+                    if shown.is_empty() {
+                        ui.add(Text::caption("No matching models.").muted());
+                    }
+                    let mut budget_for = None;
+                    for index in shown {
+                        let entry = &mut picker.entries[index];
+                        ui.push_id(("celeste-model-entry", index), |ui| {
+                            Row::new().gap(Space::Xs).show(ui, |ui| {
+                                let name = short_name(&entry.config.model).to_owned();
+                                let button = Button::new(&name).ghost().selected(entry.current);
+                                if ui.add(button).clicked() {
+                                    outcome =
+                                        Some(PickerOutcome::Chosen(Some(entry.config.clone())));
+                                }
+                                if entry.current {
+                                    ui.add(Text::caption("current").tone(Tone::Accent));
+                                }
+                                ui.add(Text::caption(&entry.hint).muted().truncate());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let star = if entry.favourite { "★" } else { "☆" };
+                                        let star_button = ui.add(Button::new(star).ghost());
+                                        (&star_button).tip(if entry.favourite {
+                                            "Remove favourite"
+                                        } else {
+                                            "Add favourite"
+                                        });
+                                        if star_button.clicked() {
+                                            outcome = Some(PickerOutcome::Favourite {
+                                                config: entry.config.clone(),
+                                                favourite: !entry.favourite,
+                                            });
+                                        }
+                                        if ui.add(Button::new("›").ghost()).clicked() {
+                                            entry.cycle(1);
+                                        }
+                                        ui.add(
+                                            Text::caption(reasoning_label(entry.config.reasoning))
+                                                .muted(),
+                                        );
+                                        if ui.add(Button::new("‹").ghost()).clicked() {
+                                            entry.cycle(-1);
+                                        }
+                                        if entry.budget
+                                            && ui.add(Button::new("Budget…").ghost()).clicked()
+                                        {
+                                            budget_for = Some(index);
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    }
+                    if let Some(index) = budget_for {
+                        picker.budget = Some(BudgetPrompt {
+                            entry: index,
+                            text: String::new(),
+                            error: None,
+                        });
+                    }
+                    if let Some(config) = picker.manual() {
+                        Row::new().gap(Space::Xs).show(ui, |ui| {
+                            if ui
+                                .add(
+                                    Button::new(format!(
+                                        "Use {}:{}",
+                                        config.provider, config.model
+                                    ))
+                                    .ghost(),
+                                )
+                                .clicked()
+                            {
+                                outcome = Some(PickerOutcome::Chosen(Some(config)));
+                            }
+                            ui.add(Text::caption("Manual model ID").muted());
+                        });
+                    }
+                });
+            ui.add_space(Space::Sm.px(ui));
+            let mut close_budget = false;
+            if let Some(prompt) = picker.budget.as_mut() {
+                let model = picker
+                    .entries
+                    .get(prompt.entry)
+                    .map(|entry| short_name(&entry.config.model).to_owned())
+                    .unwrap_or_default();
+                ui.add(Text::caption(format!("Reasoning budget for {model} (tokens)")).muted());
+                Row::new().gap(Space::Xs).show(ui, |ui| {
+                    let field = ui.add(
+                        TextField::new(&mut prompt.text)
+                            .hint("tokens")
+                            .label("Reasoning budget")
+                            .width(110.0),
+                    );
+                    let enter =
+                        field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    let mut set = enter;
+                    if ui.add(Button::new("Set").primary()).clicked() {
+                        set = true;
+                    }
+                    if ui.add(Button::new("Cancel")).clicked() {
+                        close_budget = true;
+                    }
+                    if set {
+                        match prompt.text.trim().parse::<u32>() {
+                            Ok(tokens) if tokens > 0 => {
+                                if let Some(entry) = picker.entries.get(prompt.entry) {
+                                    let mut config = entry.config.clone();
+                                    config.reasoning = Some(Reasoning::Budget(tokens));
+                                    outcome = Some(PickerOutcome::Chosen(Some(config)));
+                                }
+                                close_budget = true;
+                            }
+                            _ => {
+                                prompt.error = Some("Enter a positive token count".into());
+                            }
+                        }
+                    }
+                });
+                if let Some(error) = &prompt.error {
+                    ui.add(Text::caption(error).tone(Tone::Warning));
+                }
+            }
+            if close_budget {
+                picker.budget = None;
+            }
+            ui.add_space(Space::Sm.px(ui));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(Button::new("Cancel")).clicked() {
+                    outcome = Some(PickerOutcome::Cancelled);
+                }
+                ui.add(
+                    Text::caption(
+                        "Choose a model to apply it. ‹ › changes reasoning; ☆ saves a favourite.",
+                    )
+                    .muted(),
+                );
+            });
+        });
+    if response.should_close() && outcome.is_none() {
+        outcome = Some(PickerOutcome::Cancelled);
+    }
+    outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use celeste_protocol::ModelDetails;
+
+    fn provider(id: &str, models: &[&str]) -> ProviderInfo {
+        ProviderInfo {
+            id: id.into(),
+            models: models.iter().map(|model| (*model).to_owned()).collect(),
+            details: Default::default(),
+        }
+    }
+
+    #[test]
+    fn favourites_and_current_come_first_and_appear_once() {
+        let providers = vec![provider("deepseek", &["deepseek-flash", "deepseek-pro"])];
+        let favourites =
+            vec![ModelConfig::new("deepseek", "deepseek-pro").with_reasoning(Reasoning::High)];
+        let current = ModelConfig::new("deepseek", "deepseek-flash").with_reasoning(Reasoning::Low);
+        let entries = entries(false, Some(&current), &providers, &favourites);
+        let models: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|entry| (entry.config.provider.as_str(), entry.config.model.as_str()))
+            .collect();
+        assert_eq!(
+            models,
+            [("deepseek", "deepseek-pro"), ("deepseek", "deepseek-flash"),]
+        );
+        assert!(entries[0].favourite);
+        assert_eq!(entries[0].config.reasoning, Some(Reasoning::High));
+        assert!(entries[1].current);
+        assert_eq!(entries[1].config.reasoning, Some(Reasoning::Low));
+    }
+
+    #[test]
+    fn reasoning_levels_follow_the_catalog() {
+        let mut details = ModelDetails {
+            context: Some(128_000),
+            max_output: None,
+            text: Some(true),
+            reasoning: Some(true),
+            tools: Some(true),
+            image: false,
+            pdf: false,
+            deprecated: false,
+            efforts: vec!["low".into(), "high".into()],
+            toggle: false,
+            budget: false,
+        };
+        let mut info = provider("deepseek", &["deepseek-flash"]);
+        info.details
+            .insert("deepseek-flash".into(), details.clone());
+        let built = entries(false, None, &[info], &[]);
+        assert_eq!(
+            built[0].levels,
+            vec![None, Some(Reasoning::Low), Some(Reasoning::High)]
+        );
+        let mut entry = built.into_iter().next().unwrap();
+        entry.config.reasoning = None;
+        entry.cycle(1);
+        assert_eq!(entry.config.reasoning, Some(Reasoning::Low));
+        entry.cycle(1);
+        assert_eq!(entry.config.reasoning, Some(Reasoning::High));
+        entry.cycle(1);
+        assert_eq!(entry.config.reasoning, None);
+
+        details.reasoning = Some(false);
+        let mut info = provider("deepseek", &["deepseek-flash"]);
+        info.details.insert("deepseek-flash".into(), details);
+        let built = entries(false, None, &[info], &[]);
+        assert_eq!(built[0].levels, vec![None, Some(Reasoning::Off)]);
+        assert!(!built[0].budget);
+
+        let details = ModelDetails {
+            context: None,
+            max_output: None,
+            text: Some(true),
+            reasoning: Some(true),
+            tools: Some(true),
+            image: false,
+            pdf: false,
+            deprecated: false,
+            efforts: vec![],
+            toggle: false,
+            budget: true,
+        };
+        let mut info = provider("deepseek", &["deepseek-flash"]);
+        info.details.insert("deepseek-flash".into(), details);
+        let built = entries(false, None, &[info], &[]);
+        assert!(built[0].budget);
+        assert!(built[0].levels.contains(&None));
+    }
+
+    #[test]
+    fn filtering_and_manual_ids() {
+        let providers = vec![provider("deepseek", &["deepseek-flash"])];
+        let mut picker = ModelPicker::new(false, None, &providers, &[], 1);
+        picker.query = "flash".into();
+        assert_eq!(picker.filtered(), vec![0]);
+        assert!(picker.manual().is_none());
+        picker.query = "openai:gpt-5".into();
+        assert!(picker.filtered().is_empty());
+        let manual = picker.manual().unwrap();
+        assert_eq!(manual.provider, "openai");
+        assert_eq!(manual.model, "gpt-5");
+        assert!(parse_model(":model").is_none());
+        assert!(parse_model("provider:").is_none());
+        assert!(parse_model("provider:model extra").is_none());
+    }
+
+    #[test]
+    fn labels_and_context_usage() {
+        let config = ModelConfig::new("openrouter", "vendor/model").with_reasoning(Reasoning::High);
+        assert_eq!(label(&config), "openrouter model high");
+        let usage = celeste_core::Usage {
+            input_tokens: 42,
+            output_tokens: 7,
+            ..Default::default()
+        };
+        let context = crate::celeste::state::Context::Reported(usage);
+        assert_eq!(context_label(&context, None), "49 tokens");
+        assert_eq!(context_label(&context, Some(100)), "49% context");
+        assert_eq!(
+            context_label(&crate::celeste::state::Context::Compacted(None), None),
+            "context compacted"
+        );
+    }
+}

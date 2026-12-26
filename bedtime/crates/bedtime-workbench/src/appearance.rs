@@ -222,7 +222,7 @@ fn install(folder: &std::path::Path, shipped: &[(&str, &str)]) -> std::io::Resul
 }
 
 /// The folder's themes, by name; without a folder, bedtime-ui's own.
-fn theme_choices(folder: Option<&ThemeFolder>) -> Vec<(String, String)> {
+pub fn theme_choices(folder: Option<&ThemeFolder>) -> Vec<(String, String)> {
     let mut choices: Vec<_> = match folder {
         Some(folder) => folder
             .themes()
@@ -298,21 +298,13 @@ fn theme_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer: S
             reset = set_here && marks.reset(ui);
             if editor {
                 let button = ui
-                    .add(
-                        Button::icon_only(BuiltinIcon::Sliders, "Edit theme")
-                            .small()
-                            .ghost(),
-                    )
+                    .add(Button::icon_only(BuiltinIcon::Sliders, "Edit theme").ghost())
                     .tip("Edit this theme's colors, or make your own from it");
                 edit = button.clicked();
             }
             if folder.is_some() {
                 let button = ui
-                    .add(
-                        Button::icon_only(BuiltinIcon::FolderOpen, "Open themes folder")
-                            .small()
-                            .ghost(),
-                    )
+                    .add(Button::icon_only(BuiltinIcon::FolderOpen, "Open themes folder").ghost())
                     .tip("Open the themes folder to edit or add themes");
                 open_folder = button.clicked();
             }
@@ -322,7 +314,7 @@ fn theme_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer: S
             if !broken.is_empty() {
                 let warning = bedtime_ui::theme::color(context.theme.palette.warning);
                 let mut frame = context.frame(ui);
-                let side = context.metrics.font_size;
+                let side = bedtime_ui::theme::control_icon(context.metrics);
                 let icon = frame.icon(BuiltinIcon::CircleAlert, side, warning);
                 let label = format!("{} theme file(s) have errors", broken.len());
                 icon.widget_info(|| {

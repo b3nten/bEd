@@ -9,16 +9,23 @@ fn pass(mut draw: impl FnMut(&mut Ui)) {
 }
 
 #[test]
-fn a_button_is_as_tall_as_its_size_and_wider_than_its_padding() {
+fn controls_share_one_size_and_labelled_buttons_have_a_minimum_width() {
     pass(|ui| {
-        let mut last = 0.0;
-        for size in Size::ALL {
-            let response = ui.add(Button::new("Save").size(size));
-            assert_eq!(response.rect.height(), size.height(ui));
-            assert!(response.rect.width() > 2.0 * size.padding(ui).x);
-            assert!(response.rect.height() > last, "sizes grow");
-            last = response.rect.height();
-        }
+        let button = ui.add(Button::new("Save"));
+        assert_eq!(button.rect.height(), Control::height(ui));
+        assert!(button.rect.width() > 2.0 * Control::padding(ui).x);
+        let ok = ui.add(Button::new("Ok"));
+        assert!(ok.rect.width() >= (Control::font(ui) * 4.5).round());
+        let ghost = ui.add(Button::new("1x").ghost());
+        assert!(ghost.rect.width() < (Control::font(ui) * 4.5).round());
+        let exact = ui.add(Button::new("Ok").width(30.0));
+        assert_eq!(exact.rect.width(), 30.0);
+        let item = ui.add(MenuItem::new("Save"));
+        assert_eq!(item.rect.height(), Control::height(ui));
+        assert!(Control::icon(ui) > Control::font(ui));
+        assert!((TextRole::Body.size(ui) - Control::font(ui)).abs() < 1e-4);
+        assert!(TextRole::Caption.size(ui) < TextRole::Body.size(ui));
+        assert!(TextRole::Heading.size(ui) > TextRole::Title.size(ui));
         // An icon alone is square.
         let icon = ui.add(Button::icon_only(bedtime_ui::BuiltinIcon::Close, "Close"));
         assert_eq!(icon.rect.width(), icon.rect.height());
@@ -78,7 +85,7 @@ fn knobs_keep_their_values_and_list_what_a_story_asked_for() {
     let mut knobs = Knobs::default();
     knobs.begin();
     assert!(!knobs.toggle("Disabled", false));
-    assert_eq!(knobs.choice("Size", &Size::ALL), Size::Sm);
+    assert_eq!(knobs.choice("Choice", &[1, 2, 3]), 1);
     assert_eq!(knobs.text("Label", "Save"), "Save");
     // Asked again, the same.
     knobs.begin();
@@ -150,12 +157,10 @@ fn a_click_ticks_a_checkbox_and_flips_a_toggle() {
 fn a_text_field_is_one_control_tall_and_as_wide_as_asked() {
     pass(|ui| {
         let mut text = String::from("hello");
-        for size in Size::ALL {
-            let top = ui.cursor().top();
-            ui.add(TextField::new(&mut text).size(size).width(200.0));
-            let spacing = ui.spacing().item_spacing.y;
-            assert_eq!(ui.cursor().top() - top - spacing, size.height(ui));
-        }
+        let top = ui.cursor().top();
+        ui.add(TextField::new(&mut text).width(200.0));
+        let spacing = ui.spacing().item_spacing.y;
+        assert_eq!(ui.cursor().top() - top - spacing, Control::height(ui));
         let before = ui.min_rect().width();
         ui.add(TextField::new(&mut text).fill_width());
         assert!(ui.min_rect().width() >= before);
@@ -190,7 +195,7 @@ fn a_select_opens_on_a_click_and_the_keys_choose_an_option() {
     });
     assert_eq!(height, {
         let mut expected = 0.0;
-        pass(|ui| expected = Size::Md.height(ui));
+        pass(|ui| expected = Control::height(ui));
         expected
     });
     // A click opens it.
@@ -231,7 +236,7 @@ fn a_click_on_a_segment_chooses_it() {
         rect = ui.add(Segmented::new(&mut value, &OPTIONS)).rect;
     });
     let mut height = 0.0;
-    pass(|ui| height = Size::Md.height(ui));
+    pass(|ui| height = Control::height(ui));
     assert_eq!(rect.height(), height, "one control tall");
     // The last segment is at the right end.
     let mut changes = 0;
@@ -301,11 +306,7 @@ fn a_button_says_how_wide_it_will_be() {
         for button in [
             || Button::new("Cancel"),
             || Button::new("Send").primary().min_width(120.0),
-            || {
-                Button::new("New file")
-                    .icon(bedtime_ui::BuiltinIcon::Plus)
-                    .small()
-            },
+            || Button::new("New file").icon(bedtime_ui::BuiltinIcon::Plus),
             || Button::icon_only(bedtime_ui::BuiltinIcon::Close, "Remove"),
         ] {
             let expected = button().width_in(ui);
@@ -691,8 +692,8 @@ fn a_button_at_a_set_width_is_that_wide_whatever_its_text() {
             .rect;
         let short = ui.add(Button::new("Go").width(120.0)).rect;
         assert_eq!((long.width(), short.width()), (120.0, 120.0));
-        let arrow = ui.add(Button::new("main").dropdown()).rect;
-        let plain = ui.add(Button::new("main")).rect;
+        let arrow = ui.add(Button::new("a long branch name").dropdown()).rect;
+        let plain = ui.add(Button::new("a long branch name")).rect;
         assert!(arrow.width() > plain.width(), "room for its arrow");
     });
 }
@@ -713,6 +714,113 @@ fn a_menu_button_opens_its_menu_on_a_click() {
     assert_eq!(drawn.get(), 0, "closed until it's clicked");
     passes(&ctx, Some(center.get()), draw);
     assert!(drawn.get() > 0 && egui::Popup::is_any_open(&ctx));
+}
+
+#[test]
+fn menu_items_use_the_default_control_size_and_compact_spacing() {
+    let ctx = egui::Context::default();
+    let theme = bedtime_ui::Theme::dark();
+    let metrics = bedtime_ui::Metrics::default();
+    ctx.global_style_mut(|style| {
+        let base = style.clone();
+        *style = theme.style(&metrics, &base);
+    });
+    let center = std::cell::Cell::new(egui::Pos2::ZERO);
+    let mut rects = Vec::new();
+    let mut draw = |ui: &mut Ui| {
+        let button = MenuButton::new(Button::new("Menu")).show(ui, |ui| {
+            let first = ui.add(MenuItem::new("One")).rect;
+            let second = ui.add(MenuItem::new("Two")).rect;
+            rects = vec![first, second];
+        });
+        center.set(button.rect.center());
+    };
+    passes(&ctx, None, &mut draw);
+    passes(&ctx, Some(center.get()), &mut draw);
+    assert_eq!(rects.len(), 2);
+    let expected = bedtime_ui::theme::control_height(&metrics);
+    assert_eq!(rects[0].height(), expected);
+    assert_eq!(rects[1].top() - rects[0].bottom(), 2.0);
+}
+
+#[test]
+fn a_submenu_row_matches_other_menu_items() {
+    let ctx = egui::Context::default();
+    let theme = bedtime_ui::Theme::dark();
+    let metrics = bedtime_ui::Metrics::default();
+    ctx.global_style_mut(|style| {
+        let base = style.clone();
+        *style = theme.style(&metrics, &base);
+    });
+    let (mut item_height, mut submenu_height) = (0.0, 0.0);
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        item_height = ui.add(MenuItem::new("Item")).rect.height();
+        submenu_height = Submenu::new("Submenu").show(ui, |_| {}).rect.height();
+    });
+    output.textures_delta.clear();
+    assert_eq!(submenu_height, item_height);
+    assert_eq!(item_height, bedtime_ui::theme::control_height(&metrics));
+}
+
+#[test]
+fn a_color_picker_fills_the_overlay_width() {
+    let ctx = egui::Context::default();
+    let theme = bedtime_ui::Theme::dark();
+    let metrics = bedtime_ui::Metrics::default();
+    ctx.global_style_mut(|style| {
+        let base = style.clone();
+        *style = theme.style(&metrics, &base);
+    });
+    let mut content = 0.0;
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        ui.scope(|ui| {
+            // Narrower than the numeric row: the colour controls should grow
+            // to the row's width instead of leaving a gap.
+            ui.spacing_mut().slider_width = 80.0;
+            let mut color = egui::ecolor::Hsva::new(0.5, 0.5, 0.5, 1.0);
+            egui::color_picker::color_picker_hsva_2d(
+                ui,
+                &mut color,
+                egui::color_picker::Alpha::Opaque,
+            );
+            content = ui.min_rect().width();
+        });
+    });
+    let squares: Vec<f32> = output
+        .shapes
+        .iter()
+        .filter_map(|paint| match &paint.shape {
+            egui::Shape::Mesh(mesh) => {
+                let bounds = mesh.calc_bounds();
+                ((bounds.width() - bounds.height()).abs() < 0.5).then_some(bounds.width())
+            }
+            _ => None,
+        })
+        .collect();
+    output.textures_delta.clear();
+    assert!(
+        content > 80.0 && content < 400.0,
+        "the numeric row sets a compact overlay width: {content}"
+    );
+    assert!(
+        squares.iter().any(|width| (width - content).abs() < 0.5),
+        "color square {squares:?} should fill {content}"
+    );
+}
+
+#[test]
+fn the_clear_button_empties_a_text_field() {
+    let ctx = egui::Context::default();
+    let mut text = String::from("hello");
+    let mut rect = egui::Rect::NOTHING;
+    passes(&ctx, None, |ui| {
+        rect = ui.add(TextField::new(&mut text).clearable()).rect;
+    });
+    let at = egui::pos2(rect.right() + 9.0, rect.center().y);
+    passes(&ctx, Some(at), |ui| {
+        ui.add(TextField::new(&mut text).clearable());
+    });
+    assert!(text.is_empty());
 }
 
 #[test]

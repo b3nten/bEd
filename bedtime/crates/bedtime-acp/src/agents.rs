@@ -10,8 +10,9 @@ use crate::{
     panel::workspace_cwd,
     thread::{AcpThread, delete_thread, new_thread, open_thread},
 };
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{
-    BuiltinIcon, Button, ListRow, MenuItem, PanelUi, Row, Size, Space, Spinner, Text, Tip, Tone,
+    BuiltinIcon, Button, ListRow, MenuItem, PanelUi, Row, Space, Spinner, Text, Tip, Tone,
     UiContext, draw, egui,
 };
 #[cfg(feature = "persistence")]
@@ -144,7 +145,7 @@ fn draw_agents(
                                     });
                                 }
                                 let deletes = can_delete && thread.session_id.is_some();
-                                row.context_menu(|ui| {
+                                row.context_menu_styled(|ui| {
                                     let label = if deletes { "Delete…" } else { "Close…" };
                                     if ui.add(MenuItem::new(label).danger()).clicked() {
                                         confirm = Some(entity);
@@ -159,13 +160,13 @@ fn draw_agents(
                                             ("Close?", "Close")
                                         };
                                         ui.add(Text::caption(prompt).muted());
-                                        if ui.add(Button::new(label).small().danger()).clicked() {
+                                        if ui.add(Button::new(label).danger()).clicked() {
                                             commands.queue(move |world: &mut World| {
                                                 delete_thread(world, entity);
                                             });
                                             confirm = None;
                                         }
-                                        if ui.add(Button::new("Cancel").small()).clicked() {
+                                        if ui.add(Button::new("Cancel")).clicked() {
                                             confirm = None;
                                         }
                                     });
@@ -212,10 +213,7 @@ fn client_header(
         } else {
             BuiltinIcon::ChevronRight
         };
-        if ui
-            .add(Button::new(name).icon(chevron).ghost().small())
-            .clicked()
-        {
+        if ui.add(Button::new(name).icon(chevron).ghost()).clicked() {
             let name = name.to_owned();
             draw::update(ui, panel, move |agents: &mut AgentsPanel| {
                 if open {
@@ -230,7 +228,7 @@ fn client_header(
         };
         match &connection.status {
             ConnectionStatus::Connecting => {
-                ui.add(Spinner::new().size(Size::Sm));
+                ui.add(Spinner::new());
             }
             ConnectionStatus::Error(err) => {
                 let label = ui.add(Text::caption("Disconnected").tone(Tone::Warning));
@@ -240,11 +238,8 @@ fn client_header(
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let new_chat = ui.add(
-                Button::icon_only(BuiltinIcon::Plus, format!("New {name} chat"))
-                    .ghost()
-                    .small(),
-            );
+            let new_chat =
+                ui.add(Button::icon_only(BuiltinIcon::Plus, format!("New {name} chat")).ghost());
             (&new_chat).tip(format!("New {name} chat"));
             if new_chat.clicked() {
                 let name = name.to_owned();
@@ -267,8 +262,7 @@ fn client_header(
                             BuiltinIcon::RefreshCw,
                             format!("Refresh {name} sessions"),
                         )
-                        .ghost()
-                        .small(),
+                        .ghost(),
                     );
                     (&refresh).tip("Refresh sessions");
                     if refresh.clicked() {
@@ -281,8 +275,7 @@ fn client_header(
                 ConnectionStatus::Error(_) => {
                     let retry = ui.add(
                         Button::icon_only(BuiltinIcon::RefreshCw, format!("Reconnect {name}"))
-                            .ghost()
-                            .small(),
+                            .ghost(),
                     );
                     (&retry).tip("Restart agent connection");
                     if retry.clicked() {

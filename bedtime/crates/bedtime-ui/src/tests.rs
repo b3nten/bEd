@@ -160,6 +160,36 @@ fn terminal_colors_are_named_and_only_named() {
 }
 
 #[test]
+fn default_metrics_are_compact_and_overlays_are_derived() {
+    let ctx = egui::Context::default();
+    let theme = Theme::dark();
+    let metrics = crate::Metrics::default();
+    let style = theme.style(&metrics, &ctx.global_style());
+    assert_eq!(style.spacing.button_padding, egui::vec2(6.0, 2.0));
+    assert_eq!(style.spacing.interact_size.y, 22.0);
+    assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 8.0));
+    assert_eq!(style.spacing.menu_margin, egui::Margin::symmetric(4, 3));
+    assert_eq!(style.spacing.window_margin, egui::Margin::symmetric(8, 6));
+    assert_eq!(
+        style.visuals.menu_corner_radius,
+        egui::CornerRadius::same(7)
+    );
+    let size = |kind: egui::TextStyle| style.text_styles[&kind].size;
+    assert!((size(egui::TextStyle::Button) - metrics.font_size * 0.85).abs() < 1e-4);
+    assert!((size(egui::TextStyle::Small) - metrics.font_size * 0.8).abs() < 1e-4);
+    assert!((size(egui::TextStyle::Heading) - metrics.font_size * 1.2).abs() < 1e-4);
+
+    // Overlay spacing follows the zoomed font size; rounding does not.
+    let zoomed = metrics.zoomed(2.0);
+    let style = theme.style(&zoomed, &ctx.global_style());
+    assert_eq!(style.spacing.menu_margin, egui::Margin::symmetric(8, 6));
+    assert_eq!(
+        style.visuals.menu_corner_radius,
+        egui::CornerRadius::same(7)
+    );
+}
+
+#[test]
 fn scroll_track_clears_rounded_corners_without_insetting_content() {
     let ctx = egui::Context::default();
     let theme = Theme::dark();

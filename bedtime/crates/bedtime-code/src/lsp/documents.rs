@@ -370,22 +370,24 @@ fn next_key(document: Entity) -> DocumentKey {
 }
 
 /// A document's file and language, from an editor showing it.
-fn shown_files(world: &mut World) -> HashMap<Entity, (PathBuf, &'static str)> {
+struct ShownFile {
+    file: PathBuf,
+    language: Option<&'static str>,
+}
+
+fn shown_files(world: &mut World) -> HashMap<Entity, ShownFile> {
     let documents: Vec<_> = world
         .query_filtered::<&DocumentReference, With<EditorPanel>>()
         .iter(world)
         .map(DocumentReference::document)
         .collect();
-    let shown: Vec<_> = documents
+    documents
         .into_iter()
-        .filter_map(|document| Some((document, world.bedtime().document_file(document)?)))
-        .collect();
-    shown
-        .into_iter()
-        .filter_map(|(document, file)| {
+        .filter_map(|document| {
+            let file = world.bedtime().document_file(document)?;
             let language =
-                crate::syntax::document_language(world, document, &file.to_string_lossy())?;
-            Some((document.entity(), (file, language)))
+                crate::syntax::document_language(world, document, &file.to_string_lossy());
+            Some((document.entity(), ShownFile { file, language }))
         })
         .collect()
 }
@@ -575,7 +577,7 @@ fn open_definition(world: &mut World, result: Result<Vec<Location>, String>) {
 
 /// Close documents no editor shows any more (unless they have unsaved
 /// changes), whose file or language changed, or whose server is gone.
-fn disconnect(world: &mut World, shown: &HashMap<Entity, (PathBuf, &'static str)>) {
+fn disconnect(world: &mut World, shown: &HashMap<Entity, ShownFile>) {
     let connected: Vec<Entity> = world
         .query_filtered::<Entity, With<DocumentServer>>()
         .iter(world)
@@ -586,8 +588,8 @@ fn disconnect(world: &mut World, shown: &HashMap<Entity, (PathBuf, &'static str)
             .bedtime()
             .inspect_document(DocumentId(document))
             .is_ok_and(|info| info.dirty);
-        let same_file = shown.get(&document).is_some_and(|(file, language)| {
-            *file == connection.file && *language == connection.language
+        let same_file = shown.get(&document).is_some_and(|shown| {
+            shown.file == connection.file && shown.language == Some(connection.language)
         });
         let server_running = world
             .get::<LanguageServer>(connection.server)
@@ -609,14 +611,17 @@ fn disconnect(world: &mut World, shown: &HashMap<Entity, (PathBuf, &'static str)
 
 /// Connect shown documents to their servers (starting one if needed), and
 /// send each new revision: its changes when they're all known, else the text.
-fn connect_and_sync(world: &mut World, shown: &HashMap<Entity, (PathBuf, &'static str)>) {
+fn connect_and_sync(world: &mut World, shown: &HashMap<Entity, ShownFile>) {
     if world.resource::<ManagedWork>().is_closing() {
         return;
     }
     let Some(root) = world.get_resource::<Root>().map(|root| root.0.clone()) else {
         return;
     };
-    for (&document, (file, language)) in shown {
+    for (&document, shown) in shown {
+        let Some(language) = shown.language else {
+            continue;
+        };
         let id = DocumentId(document);
         let workbench = world.bedtime();
         let ready = workbench.cast_document::<TextBuffer>(id).is_ok()
@@ -627,19 +632,14 @@ fn connect_and_sync(world: &mut World, shown: &HashMap<Entity, (PathBuf, &'stati
             continue;
         }
         if world.get::<DocumentServer>(document).is_none() {
-            let Some(config) = world
-                .resource::<LanguageServers>()
-                .0
-                .get(*language)
-                .cloned()
-            else {
+            let Some(config) = world.resource::<LanguageServers>().0.get(language).cloned() else {
                 continue;
             };
             let Some(server) = server_for(world, config, root.clone()) else {
                 continue;
             };
             world.entity_mut(document).insert(DocumentServer {
-                file: file.clone(),
+                file: shown.file.clone(),
                 language,
                 key: next_key(document),
                 server,

@@ -259,19 +259,18 @@ impl Row<'_> {
         // Right to left: actions and status, then the name and path take
         // what's left.
         if self.confirming {
-            if row.add(Button::new("Cancel").small()).clicked() {
+            if row.add(Button::new("Cancel")).clicked() {
                 result = Some(RowAction::Cancel);
             }
-            if row.add(Button::new("Delete").small().danger()).clicked() {
+            if row.add(Button::new("Delete").danger()).clicked() {
                 result = Some(RowAction::Delete);
             }
             row.add(Text::new("Delete its saved layout and settings?").muted());
         } else {
             let deletable = !self.here && !known.open_elsewhere;
             row.add_enabled_ui(deletable, |ui| {
-                let delete = Button::icon_only(BuiltinIcon::Trash, format!("Delete {name}"))
-                    .small()
-                    .ghost();
+                let delete =
+                    Button::icon_only(BuiltinIcon::Trash, format!("Delete {name}")).ghost();
                 let button = ui
                     .add(delete)
                     .tip("Delete this workspace's saved layout and settings");
@@ -284,7 +283,7 @@ impl Row<'_> {
             }
         }
         row.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            let side = 16.0;
+            let side = bedtime_ui::theme::control_icon(context.metrics);
             let (icon, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
             context
                 .frame(ui)

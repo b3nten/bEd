@@ -8,6 +8,7 @@ use crate::view::{
 };
 use crate::{COLUMN_WIDTH, Column, ExplorerView, Folders, Row, file_icon};
 use bedtime_filesystem::EntryKind;
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{BuiltinIcon, Text, Tone, UiContext, egui, theme::color, tree};
 use bedtime_workbench::BedtimeWorldExt;
 use bevy::prelude::*;
@@ -134,7 +135,7 @@ fn draw_column(
         egui::Id::new((panel, "column", &column.folder)),
         egui::Sense::click(),
     );
-    background.context_menu(|ui| {
+    background.context_menu_styled(|ui| {
         folder_menu(ui, &column.folder, &mut view.naming, intents);
         filter_menu(ui, shown.filter, shown.mode, intents);
     });
@@ -262,7 +263,7 @@ fn interact(
         };
         view.menu = Some((row.path.clone(), viewers));
     }
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         let viewers = view
             .menu
             .as_ref()

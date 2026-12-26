@@ -8,6 +8,7 @@
 //! haven't changed since they were searched. The results follow unsaved edits.
 use crate::engine::{FileMatches, MAX_MATCHES, Match, Matcher, OpenFiles, SearchQuery, Summary};
 use bedtime_document::{BufferEdit, TextBuffer};
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::Tip;
 use bedtime_ui::{BuiltinIcon, UiContext, ViewUi, draw, egui, theme::color, tree};
 use bedtime_ui::{Button, MenuItem, Row, Separator, Space, Spinner, Text, TextField, Toggle};
@@ -1241,8 +1242,8 @@ fn recall_newer(search: &mut SearchPanel, state: &mut SearchState) -> bool {
 }
 
 /// An icon button's width in the bar (and on a match's row).
-fn button_width(ui: &egui::Ui, context: &UiContext<'_>) -> f32 {
-    context.metrics.font_size + 2.0 * ui.spacing().button_padding.x
+fn button_width(_ui: &egui::Ui, context: &UiContext<'_>) -> f32 {
+    bedtime_ui::theme::control_height(context.metrics)
 }
 
 /// A text field `width` wide, its text kept clear of `inset` points on the
@@ -1319,7 +1320,7 @@ fn option_toggle(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::monospace(context.metrics.font_size * 0.8),
+        egui::FontId::monospace(bedtime_ui::theme::control_font(context.metrics) * 0.8),
         color(ink),
     );
     (&response).tip(tip);
@@ -1628,7 +1629,7 @@ fn results(
         egui::Id::new((panel, "search-background")),
         egui::Sense::click(),
     );
-    background.context_menu(|ui| shared_menu(ui, &mut ask));
+    background.context_menu_styled(|ui| shared_menu(ui, &mut ask));
     egui::ScrollArea::vertical()
         .id_salt((panel, "search-results"))
         .auto_shrink([false, false])
@@ -1855,7 +1856,7 @@ fn file_row(
     // Where it is, and how many, after the name.
     let relative = relative(root, &found.path);
     let hovered = ui.rect_contains_pointer(rect);
-    let font = egui::FontId::proportional(context.metrics.font_size * 0.85);
+    let font = egui::FontId::proportional(bedtime_ui::theme::control_font(context.metrics) * 0.85);
     let count = ui.painter().layout_no_wrap(
         number(found.matches.len()),
         font.clone(),
@@ -1901,7 +1902,7 @@ fn file_row(
             None,
         )));
     }
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         if ui.add(MenuItem::new("Copy Path")).clicked() {
             *ask = Some(Ask::Copy(found.path.display().to_string()));
         }
@@ -1953,13 +1954,16 @@ fn match_row(
     };
     let right = rect.right() - 8.0 - row_buttons_width(ui, context, buttons.len());
     let x = rect.left() + tree::INSET + tree::INDENT + 18.0;
-    let mono = egui::FontId::monospace(context.metrics.font_size * 0.9);
+    let mono = egui::FontId::monospace(bedtime_ui::theme::control_font(context.metrics) * 0.9);
     let number = ui.painter().layout_no_wrap(
         format!("{}", m.start.0 + 1),
         mono.clone(),
         color(palette.muted),
     );
-    let number_width = number.size().x.max(context.metrics.font_size * 2.0);
+    let number_width = number
+        .size()
+        .x
+        .max(bedtime_ui::theme::control_font(context.metrics) * 2.0);
     // The line, its match marked.
     let text_x = x + number_width + 10.0;
     let mut job = egui::text::LayoutJob::default();
@@ -2057,7 +2061,7 @@ fn match_row(
             Some(m.clone()),
         )));
     }
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         if ui.add(MenuItem::new("Copy Line")).clicked() {
             *ask = Some(Ask::Copy(m.preview.clone()));
         }

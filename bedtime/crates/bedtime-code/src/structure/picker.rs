@@ -228,7 +228,7 @@ fn paint_row(
 ) {
     let palette = &context.theme.palette;
     let category = Category::of(&node.kind);
-    let side = context.metrics.font_size.min(16.0);
+    let side = bedtime_ui::theme::control_icon(context.metrics);
     let x = rect.left() + 8.0 + indent;
     let mut theme = context.theme.clone();
     theme.palette.text = category.ink(&palette.syntax);
@@ -237,12 +237,14 @@ fn paint_row(
     let mut frame = context.frame(&mut child);
     frame.theme = &theme;
     frame.icon_at(category.icon(), [x, rect.center().y - side / 2.0], side);
-    let font = egui::FontId::proportional(context.metrics.font_size);
+    let font = egui::FontId::proportional(bedtime_ui::theme::control_font(context.metrics));
     let text = bedtime_ui::theme::color(palette.text);
     let accent = bedtime_ui::theme::color(palette.accent);
     let muted = bedtime_ui::theme::color(palette.muted);
     let mut job = picker::highlighted(&node.label, matched, font, text, accent);
-    let small = egui::FontId::proportional((context.metrics.font_size - 1.0).max(9.0));
+    let small = egui::FontId::proportional(
+        (bedtime_ui::theme::control_font(context.metrics) - 1.0).max(9.0),
+    );
     if !detail.text.is_empty() {
         job.append(
             &detail.text,

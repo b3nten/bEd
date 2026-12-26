@@ -46,8 +46,8 @@ impl Section {
             id,
             self.open,
         );
-        let font_size = Size::Md.font(ui);
-        let height = Size::Md.height(ui);
+        let font_size = Control::font(ui);
+        let height = Control::height(ui);
         let galley = ui.painter().layout_no_wrap(
             self.title.clone(),
             egui::FontId::proportional(font_size),

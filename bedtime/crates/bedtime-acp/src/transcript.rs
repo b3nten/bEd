@@ -10,8 +10,7 @@ use agent_client_protocol::v1::schema::{
     ContentBlock, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
 };
 use bedtime_ui::{
-    BuiltinIcon, Button, Card, Row, Size, Space, Spinner, Text, TextRole, Tip, Tone, UiContext,
-    egui,
+    BuiltinIcon, Button, Card, Row, Space, Spinner, Text, TextRole, Tip, Tone, UiContext, egui,
     markdown::{MarkdownStyle, MarkdownView},
     theme,
 };
@@ -35,7 +34,7 @@ pub(crate) fn draw(
         Card::new().tone(Tone::Error).show(ui, |ui| {
             Row::new().show(ui, |ui| {
                 ui.add(Text::new(err).wrap());
-                if ui.add(Button::new("Retry").small()).clicked() {
+                if ui.add(Button::new("Retry")).clicked() {
                     intents.push(AcpIntent::Reconnect);
                 }
             });
@@ -65,7 +64,7 @@ pub(crate) fn draw(
             if chat.session == SessionState::Loading {
                 ui.add_space(Space::Lg.px(ui));
                 Row::new().show(ui, |ui| {
-                    ui.add(Spinner::new().size(Size::Sm));
+                    ui.add(Spinner::new());
                     ui.add(Text::new("Loading session…").muted());
                 });
                 return;
@@ -177,11 +176,11 @@ fn draw_transcript_item(
 
             Row::new().gap(Space::Xs).show(ui, |ui| {
                 if is_streaming_last {
-                    ui.add(Spinner::new().size(Size::Sm));
+                    ui.add(Spinner::new());
                 }
                 let btn = add_fitted_button(
                     ui,
-                    Button::new(&title).icon(icon).ghost().small(),
+                    Button::new(&title).icon(icon).ghost(),
                     ui.available_width(),
                     Some(&title),
                 );
@@ -222,7 +221,7 @@ fn draw_transcript_item(
             Row::new().gap(Space::Xs).show(ui, |ui| {
                 match call.status {
                     ToolCallStatus::Pending | ToolCallStatus::InProgress => {
-                        ui.add(Spinner::new().size(Size::Sm));
+                        ui.add(Spinner::new());
                     }
                     ToolCallStatus::Completed => {
                         ui.add(Text::caption("✓").tone(Tone::Success));
@@ -236,7 +235,7 @@ fn draw_transcript_item(
                 if has_details {
                     let btn = add_fitted_button(
                         ui,
-                        Button::new(&label).icon(icon).ghost().small(),
+                        Button::new(&label).icon(icon).ghost(),
                         ui.available_width(),
                         Some(&label),
                     );
@@ -359,15 +358,15 @@ fn draw_permission_card(ui: &mut egui::Ui, perm: &PendingPermission) -> Option<O
         Row::new().wrap().show(ui, |ui| {
             for opt in &perm.options {
                 let button = if opt.is_allow && !opt.is_always {
-                    Button::new(&opt.name).primary().small()
+                    Button::new(&opt.name).primary()
                 } else {
-                    Button::new(&opt.name).small()
+                    Button::new(&opt.name)
                 };
                 if ui.add(button).clicked() {
                     chosen = Some(Some(opt.option_id.clone()));
                 }
             }
-            if ui.add(Button::new("Cancel").ghost().small()).clicked() {
+            if ui.add(Button::new("Cancel").ghost()).clicked() {
                 chosen = Some(None);
             }
         });

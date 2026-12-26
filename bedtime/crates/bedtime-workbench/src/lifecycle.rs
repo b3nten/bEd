@@ -80,7 +80,8 @@ pub(crate) fn install_documents(app: &mut App) {
     .add_layout_validation(documents::validate_documents);
     documents::install(app);
     #[cfg(feature = "files")]
-    app.init_resource::<Formats>();
+    app.init_resource::<Formats>()
+        .add_systems(PreUpdate, opening::refresh_document_formats);
     app.init_resource::<Viewers>()
         .add_observer(opening::check_viewer_model)
         .add_systems(Update, opening::pin_edited_previews);

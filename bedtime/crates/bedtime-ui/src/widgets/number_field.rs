@@ -20,7 +20,6 @@ pub struct NumberField<'a, N: Numeric> {
     decimals: usize,
     suffix: String,
     label: String,
-    size: Size,
     width: Option<f32>,
 }
 
@@ -33,7 +32,6 @@ impl<'a, N: Numeric> NumberField<'a, N> {
             decimals: if N::INTEGRAL { 0 } else { 2 },
             suffix: String::new(),
             label: String::new(),
-            size: Size::default(),
             width: None,
         }
     }
@@ -56,10 +54,6 @@ impl<'a, N: Numeric> NumberField<'a, N> {
     /// Its name, for accessibility and scripts.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
-        self
-    }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
         self
     }
     /// This wide, in points (room for about eight digits, unless set).
@@ -87,11 +81,8 @@ impl<N: Numeric> egui::Widget for NumberField<'_, N> {
         };
         let width = self
             .width
-            .unwrap_or(self.size.font(ui) * 5.5 + 2.0 * self.size.padding(ui).x);
-        let mut field = TextField::new(&mut text)
-            .id(id)
-            .size(self.size)
-            .width(width);
+            .unwrap_or(Control::font(ui) * 5.5 + 2.0 * Control::padding(ui).x);
+        let mut field = TextField::new(&mut text).id(id).width(width);
         if !self.label.is_empty() {
             field = field.label(self.label);
         }

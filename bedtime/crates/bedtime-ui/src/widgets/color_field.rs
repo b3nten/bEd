@@ -12,21 +12,12 @@ use crate::{theme::Rgba, tokens::*};
 #[must_use = "a colour field does nothing until it's added to a Ui"]
 pub struct ColorField<'a> {
     color: &'a mut Rgba,
-    size: Size,
     width: f32,
 }
 
 impl<'a> ColorField<'a> {
     pub fn new(color: &'a mut Rgba) -> Self {
-        Self {
-            color,
-            size: Size::default(),
-            width: 96.0,
-        }
-    }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
+        Self { color, width: 96.0 }
     }
     /// How wide the hex is, in points.
     pub fn width(mut self, width: f32) -> Self {
@@ -71,7 +62,7 @@ impl egui::Widget for ColorField<'_> {
         let id = ui.next_auto_id().with("color");
         let before = *self.color;
         let gap = Space::Xs.px(ui);
-        let height = self.size.height(ui);
+        let height = Control::height(ui);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         let mut response = ui
             // Room for the swatch (a square) and the hex.
@@ -106,12 +97,7 @@ impl egui::Widget for ColorField<'_> {
                         .then(|| ui.data(|data| data.get_temp::<String>(text_id)))
                         .flatten()
                         .unwrap_or_else(|| to_hex(self.color));
-                    let field = ui.add(
-                        TextField::new(&mut text)
-                            .id(text_id)
-                            .size(self.size)
-                            .width(self.width),
-                    );
+                    let field = ui.add(TextField::new(&mut text).id(text_id).width(self.width));
                     if field.changed()
                         && let Some(typed) = from_hex(&text)
                         && typed != *self.color

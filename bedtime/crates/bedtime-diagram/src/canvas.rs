@@ -8,6 +8,7 @@ use crate::model::{
     Change, Color, Dash, Diagram, Element, ElementId, GROUP_LABEL_SIZE, Head, Point, Rect, Shape,
     Side, TEXT_SIZE,
 };
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::Tip;
 use bedtime_ui::{
     Floating, UiContext, UiFrame,
@@ -1916,7 +1917,7 @@ pub fn show(
             on_line && state.menu_point.is_none(),
             state.menu_point.is_some(),
         );
-        response.context_menu(|ui| {
+        response.context_menu_styled(|ui| {
             picked = menu(
                 ui,
                 styles.filter(|_| selected > 0),

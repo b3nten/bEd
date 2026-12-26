@@ -15,7 +15,6 @@ pub struct Segmented<'a, T> {
     options: &'a [T],
     labels: Vec<String>,
     hover: Vec<String>,
-    size: Size,
 }
 
 impl<'a, T: PartialEq + Clone> Segmented<'a, T> {
@@ -34,13 +33,7 @@ impl<'a, T: PartialEq + Clone> Segmented<'a, T> {
             options,
             labels: options.iter().map(label).collect(),
             hover: Vec::new(),
-            size: Size::default(),
         }
-    }
-
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
     }
 
     /// What each option says when it's pointed at.
@@ -53,9 +46,9 @@ impl<'a, T: PartialEq + Clone> Segmented<'a, T> {
 impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font = egui::FontId::proportional(self.size.font(ui));
-        let padding = self.size.padding(ui);
-        let height = self.size.height(ui);
+        let font = egui::FontId::proportional(Control::font(ui));
+        let padding = Control::padding(ui);
+        let height = Control::height(ui);
         let galleys: Vec<_> = self
             .labels
             .iter()
@@ -79,7 +72,11 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
         let chosen = self.options.iter().position(|option| option == self.value);
         let mut clicked = None;
 
-        let mut segment = |ui: &mut egui::Ui, index: usize, rect: egui::Rect, id: egui::Id| {
+        let mut segment = |ui: &mut egui::Ui,
+                           index: usize,
+                           rect: egui::Rect,
+                           id: egui::Id,
+                           corners: egui::CornerRadius| {
             let mut response = ui.interact(rect, id, egui::Sense::click());
             if let Some(text) = self.hover.get(index).filter(|text| !text.is_empty()) {
                 response = response.on_hover_text(text);
@@ -105,11 +102,11 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
             let mut fill = theme::mix(theme::mix(surface, p.accent, 0.2), p.selection, on);
             fill[3] *= hover.max(on);
             let painter = ui.painter();
-            painter.rect_filled(rect, (radius - 1.0).max(0.0), theme::color(fill));
+            painter.rect_filled(rect, corners, theme::color(fill));
             if response.has_focus() {
                 painter.rect_stroke(
                     rect,
-                    (radius - 1.0).max(0.0),
+                    corners,
                     egui::Stroke::new(1.5, theme::color(p.accent)),
                     egui::StrokeKind::Inside,
                 );
@@ -132,12 +129,21 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
                 egui::StrokeKind::Inside,
             );
             let mut left = track.left() + INSET;
+            let inner = (radius - 1.0).max(0.0).round() as u8;
+            let last = widths.len().saturating_sub(1);
             for (index, width) in widths.iter().enumerate() {
                 let rect = egui::Rect::from_min_max(
                     egui::pos2(left, track.top() + INSET),
                     egui::pos2(left + width, track.bottom() - INSET),
                 );
-                segment(ui, index, rect, response.id.with(index));
+                // Only the outer ends are rounded; joins inside stay square.
+                let corners = egui::CornerRadius {
+                    nw: if index == 0 { inner } else { 0 },
+                    sw: if index == 0 { inner } else { 0 },
+                    ne: if index == last { inner } else { 0 },
+                    se: if index == last { inner } else { 0 },
+                };
+                segment(ui, index, rect, response.id.with(index), corners);
                 left += width;
             }
             response
@@ -151,7 +157,13 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
                             egui::vec2(*width, height - 2.0 * INSET),
                             egui::Sense::hover(),
                         );
-                        segment(ui, index, rect, response.id.with("segment"));
+                        segment(
+                            ui,
+                            index,
+                            rect,
+                            response.id.with("segment"),
+                            egui::CornerRadius::same((radius - 1.0).max(0.0).round() as u8),
+                        );
                     }
                 })
                 .response

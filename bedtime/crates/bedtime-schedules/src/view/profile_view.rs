@@ -771,11 +771,7 @@ pub fn slowest_list(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewSt
             stat.average.as_secs_f64() * 1000.0
         );
         if ui
-            .add(
-                bedtime_ui::ListRow::new(text)
-                    .size(bedtime_ui::Size::Sm)
-                    .selected(selected),
-            )
+            .add(bedtime_ui::ListRow::new(text).selected(selected))
             .on_hover_text(format!(
                 "{}\nlast {:.3} ms · max {:.3} ms · ran in {} of {frames} frames",
                 stat.name,
@@ -911,7 +907,7 @@ pub fn show_flame(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
 
     // Breadcrumb / reset.
     Row::new().show(ui, |ui| {
-        if ui.add(Button::new("whole frame").small()).clicked() {
+        if ui.add(Button::new("whole frame")).clicked() {
             actions.push(Action::Zoom(None));
         }
         ui.add(

@@ -3,6 +3,7 @@
 //! you can type; Glyphs shows every character it has, and clicking one
 //! inspects it: filled, with its outline, points and metrics. The floating
 //! bar switches between them; the right-click menu copies.
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{BuiltinIcon, Floating, UiContext, UiFrame, egui, theme};
 use bedtime_ui::{Button, MenuItem, Row, Spinner, Text, TextArea};
 #[cfg(feature = "persistence")]
@@ -201,7 +202,7 @@ fn preview(
         .rows(1)
         .hint(SAMPLE);
     let response = ui.add(edit);
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         if ui.add(Button::new("Reset Sample Text")).clicked() {
             font.sample = SAMPLE.into();
         }
@@ -222,7 +223,6 @@ fn preview(
                 egui::Label::new(
                     egui::RichText::new(format!("{size:.0}"))
                         .monospace()
-                        .small()
                         .color(muted),
                 ),
             );
@@ -363,7 +363,7 @@ fn glyphs(
                     font.selected = (!selected).then_some(c);
                     response.request_focus();
                 }
-                response.context_menu(|ui| {
+                response.context_menu_styled(|ui| {
                     if ui.add(MenuItem::new("Copy Character")).clicked() {
                         ui.ctx().copy_text(c.to_string());
                     }
@@ -480,7 +480,6 @@ fn inspector(
                             "Glyph {} · advance {:.0} of {} units",
                             glyph.id, glyph.advance, face.units_per_em
                         ))
-                        .small()
                         .color(label_ink),
                     );
                     let name = glyph
@@ -494,8 +493,7 @@ fn inspector(
                             row.ui.set_width(SIDE);
                             row.ui.label(
                                 egui::RichText::new(format!("U+{:04X}  {name}", c as u32))
-                                    .monospace()
-                                    .small(),
+                                    .monospace(),
                             );
                             let room = row.ui.available_width() - row.metrics.font_size - 12.0;
                             row.ui.add_space(room.max(0.0));

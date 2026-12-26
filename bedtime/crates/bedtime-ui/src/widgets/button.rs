@@ -30,7 +30,6 @@ pub struct Button {
     label: String,
     icon: Option<IconSource>,
     variant: Variant,
-    size: Size,
     fill_width: bool,
     align: egui::Align,
     selected: bool,
@@ -49,7 +48,6 @@ impl Button {
             label: String::new(),
             icon: None,
             variant: Variant::default(),
-            size: Size::default(),
             fill_width: false,
             align: egui::Align::Center,
             selected: false,
@@ -92,17 +90,6 @@ impl Button {
         self.variant(Variant::Danger)
     }
 
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
-    }
-    pub fn small(self) -> Self {
-        self.size(Size::Sm)
-    }
-    pub fn large(self) -> Self {
-        self.size(Size::Lg)
-    }
-
     /// As wide as the space it's in.
     pub fn fill_width(mut self) -> Self {
         self.fill_width = true;
@@ -110,7 +97,8 @@ impl Button {
     }
 
     /// At least this wide, in points: buttons that take each other's place
-    /// (Send, Cancel) at one width.
+    /// (Send, Cancel) at one width. Labelled buttons otherwise have a modest
+    /// minimum width unless `.width` is set.
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
         self
@@ -132,7 +120,10 @@ impl Button {
     /// The width it would have in `ui`, to leave room for it beside
     /// something that takes the rest.
     pub fn width_in(&self, ui: &egui::Ui) -> f32 {
-        let font_size = self.size.font(ui);
+        let font_size = Control::font(ui);
+        if let Some(width) = self.width {
+            return width.max(self.min_width);
+        }
         let text = if self.text.is_empty() {
             0.0
         } else {
@@ -146,13 +137,25 @@ impl Button {
                 .x
         };
         let width = match (&self.icon, text > 0.0) {
-            (_, false) => self.size.height(ui),
+            (_, false) => Control::height(ui),
             (Some(_), true) => {
-                font_size + (font_size * 0.4).round() + text + 2.0 * self.size.padding(ui).x
+                Control::icon(ui) + (font_size * 0.4).round() + text + 2.0 * Control::padding(ui).x
             }
-            (None, true) => text + 2.0 * self.size.padding(ui).x,
+            (None, true) => text + 2.0 * Control::padding(ui).x,
         };
-        width.max(self.min_width)
+        self.minimum_width(ui).max(width)
+    }
+
+    /// The smallest a labelled button grows to, unless given an exact width.
+    /// Ghost buttons (toolbars, choices, rows) keep their natural width.
+    fn minimum_width(&self, ui: &egui::Ui) -> f32 {
+        let default =
+            if self.text.is_empty() || self.width.is_some() || self.variant == Variant::Ghost {
+                0.0
+            } else {
+                (Control::font(ui) * 4.5).round()
+            };
+        self.min_width.max(default)
     }
 
     /// Where its content sits when it's wider than that (centred, unless set).
@@ -187,10 +190,10 @@ impl Button {
 impl egui::Widget for Button {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = self.size.font(ui);
-        let padding = self.size.padding(ui);
-        let height = self.size.height(ui);
-        let icon_side = font_size;
+        let font_size = Control::font(ui);
+        let padding = Control::padding(ui);
+        let height = Control::height(ui);
+        let icon_side = Control::icon(ui);
         let gap = (font_size * 0.4).round();
         let arrow = if self.dropdown {
             (font_size * 0.7).round() + gap
@@ -242,7 +245,7 @@ impl egui::Widget for Button {
         if let Some(width) = self.width {
             size.x = width;
         }
-        size.x = size.x.max(self.min_width);
+        size.x = size.x.max(self.minimum_width(ui));
         if self.fill_width {
             size.x = size.x.max(super::fill_width(ui, 0.0));
         }
@@ -335,19 +338,12 @@ impl egui::Widget for Button {
             egui::Align::Max => rect.right() - padding.x - content,
         };
         if let Some(icon) = &self.icon {
-            let pixels = (icon_side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-            let texture = services.icons.lock().unwrap().texture(icon, pixels);
-            if let Some(texture) = texture {
-                painter.image(
-                    texture,
-                    egui::Rect::from_min_size(
-                        egui::pos2(x, rect.center().y - icon_side / 2.0),
-                        egui::Vec2::splat(icon_side),
-                    ),
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                    ink,
-                );
-            }
+            let center = egui::pos2(x + icon_side / 2.0, rect.center().y);
+            services
+                .icons
+                .lock()
+                .unwrap()
+                .paint(painter, icon, center, icon_side, ink);
             x += icon_side + gap;
         }
         if let Some(galley) = galley {

@@ -387,7 +387,9 @@ fn queue_pipelines(
         *reported = true;
         reports.0.lock().unwrap().push((shader.id(), result));
     }
-    pipelines.by_shader.retain(|shader, _| used.contains(shader));
+    pipelines
+        .by_shader
+        .retain(|shader, _| used.contains(shader));
 }
 
 fn render(
@@ -519,7 +521,9 @@ mod tests {
         );
 
         // Without a backdrop, nothing of it is left.
-        app.world_mut().entity_mut(surface).remove::<SurfaceBackdrop>();
+        app.world_mut()
+            .entity_mut(surface)
+            .remove::<SurfaceBackdrop>();
         app.update();
         assert!(app.world().get::<BackdropState>(surface).is_none());
         assert!(app.world().get::<BackdropStatus>(surface).is_none());

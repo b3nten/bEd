@@ -7,6 +7,7 @@
 //! analysis of the whole source), or with the `syntax` feature by
 //! `code_language`, which analyses them on a thread of its own.
 use super::{Block, Callout, Code, Item, Markdown, Run, parse};
+use crate::ContextMenuExt as _;
 use crate::{
     UiContext, egui,
     theme::{self, SyntaxPalette, SyntaxRole, Theme},
@@ -37,6 +38,9 @@ pub struct MarkdownView {
     /// Show images (needs bedtime-ui's `image` feature for its loaders).
     pub images: bool,
     pub style: MarkdownStyle,
+    /// Wrap code blocks and fit tables to the width instead of scrolling them
+    /// sideways: for a chat transcript in a narrow panel.
+    pub wrap_blocks: bool,
     /// A heading to scroll to, by anchor, when next drawn.
     pub scroll_to: Option<String>,
     #[cfg(feature = "syntax")]
@@ -70,6 +74,13 @@ impl MarkdownView {
 
     pub fn style(mut self, style: MarkdownStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    /// Wrap code blocks and fit tables to the width instead of letting them
+    /// scroll sideways.
+    pub fn wrap_blocks(mut self, wrap: bool) -> Self {
+        self.wrap_blocks = wrap;
         self
     }
 
@@ -156,6 +167,7 @@ impl MarkdownView {
         let mut draw = Draw::new(ui, theme, rounding, &mut clicked, self.scroll_to.take());
         draw.base = self.base.clone();
         draw.images = self.images;
+        draw.wrap_blocks = self.wrap_blocks;
         match self.style {
             MarkdownStyle::Document => draw.document(ui, &self.markdown),
             MarkdownStyle::Compact => {
@@ -216,6 +228,7 @@ impl From<Markdown> for MarkdownView {
             base: None,
             images: false,
             style: MarkdownStyle::Document,
+            wrap_blocks: false,
             scroll_to: None,
             #[cfg(feature = "syntax")]
             analysis: None,
@@ -302,6 +315,8 @@ struct Draw<'a> {
     images: bool,
     /// The compact style: tighter, smaller headings, no rules under them.
     compact: bool,
+    /// Wrap code blocks and fit tables to the width instead of scrolling.
+    wrap_blocks: bool,
 }
 
 impl<'a> Draw<'a> {
@@ -337,6 +352,7 @@ impl<'a> Draw<'a> {
             base: None,
             images: false,
             compact: false,
+            wrap_blocks: false,
         }
     }
 
@@ -633,9 +649,16 @@ impl<'a> Draw<'a> {
             ))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
-                    ui.add(egui::Label::new(job).extend().selectable(true));
-                });
+                if self.wrap_blocks {
+                    job.wrap.max_width = ui.available_width();
+                    job.wrap.break_anywhere = true;
+                    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                    ui.add(egui::Label::new(galley).selectable(true));
+                } else {
+                    egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+                        ui.add(egui::Label::new(job).extend().selectable(true));
+                    });
+                }
             });
         let rect = frame.response.rect;
         // In a tooltip the language is the file's: no need to say.
@@ -651,7 +674,7 @@ impl<'a> Draw<'a> {
         frame
             .response
             .interact(egui::Sense::click())
-            .context_menu(|ui| {
+            .context_menu_styled(|ui| {
                 if ui.button("Copy Code").clicked() {
                     ui.ctx().copy_text(code.text.clone());
                 }
@@ -772,8 +795,21 @@ impl<'a> Draw<'a> {
         let id = ui.id().with(("table", self.counter));
         let bold = crate::fonts::monospace_bold(self.body.size);
         let body = self.body.clone();
-        let cell_width = self.body.size * 24.0;
-        egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+        let wrap = self.wrap_blocks;
+        let columns = head
+            .len()
+            .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+            .max(1);
+        let cell_width = if wrap {
+            let spacing = self.body.size * 1.2;
+            let inner =
+                (ui.available_width() - 16.0 - spacing * (columns.saturating_sub(1)) as f32)
+                    .max(self.body.size * 4.0);
+            (inner / columns as f32).max(self.body.size * 4.0)
+        } else {
+            self.body.size * 24.0
+        };
+        let mut draw_table = |ui: &mut egui::Ui| {
             egui::Frame::NONE
                 .stroke(egui::Stroke::new(1.0, self.border))
                 .corner_radius(self.rounding)
@@ -813,7 +849,14 @@ impl<'a> Draw<'a> {
                             }
                         });
                 });
-        });
+        };
+        if wrap {
+            draw_table(ui);
+        } else {
+            egui::ScrollArea::horizontal()
+                .id_salt(id)
+                .show(ui, |ui| draw_table(ui));
+        }
     }
 }
 

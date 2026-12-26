@@ -3,9 +3,7 @@
 use super::{Row, Scan, TodoLayout, TodoPanel, TodoSort, TodoState, scan::TAGS};
 use bedtime_ui::Tip;
 use bedtime_ui::{BuiltinIcon, UiContext, egui, theme, tree};
-use bedtime_ui::{
-    Button, MenuButton, MenuItem, Separator, Size, Space, Spinner, Text, TextField, Tone,
-};
+use bedtime_ui::{Button, MenuButton, MenuItem, Separator, Space, Spinner, Text, TextField, Tone};
 use bedtime_workbench::PanelPresentation;
 use bevy::prelude::*;
 use std::sync::Arc;
@@ -138,7 +136,7 @@ fn toolbar(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
-                    let tool = |icon, name: &str| Button::icon_only(icon, name).small().ghost();
+                    let tool = |icon, name: &str| Button::icon_only(icon, name).ghost();
 
                     MenuButton::new(tool(BuiltinIcon::Sliders, "TODO options"))
                         .keep_open()
@@ -162,7 +160,7 @@ fn toolbar(
                     }
 
                     if scanning {
-                        ui.add(Spinner::new().size(Size::Sm));
+                        ui.add(Spinner::new());
                     } else {
                         let refresh = ui
                             .add(tool(BuiltinIcon::RefreshCw, "Refresh"))
@@ -177,7 +175,6 @@ fn toolbar(
                             .id(egui::Id::new((panel, "todos-filter")))
                             .hint("Filter")
                             .label("Filter")
-                            .size(Size::Sm)
                             .fill_width(),
                     );
                 },
@@ -447,7 +444,9 @@ fn draw_rows(
                             // A pill, so it isn't read as a line number.
                             let galley = ui.painter().layout_no_wrap(
                                 count.to_string(),
-                                egui::FontId::proportional(context.metrics.font_size * 0.75),
+                                egui::FontId::proportional(
+                                    bedtime_ui::theme::control_font(context.metrics) * 0.75,
+                                ),
                                 muted_ink,
                             );
                             let pill = egui::Rect::from_center_size(
@@ -541,7 +540,7 @@ fn paint_item(
     muted_ink: egui::Color32,
 ) {
     let painter = ui.painter_at(rect);
-    let size = context.metrics.font_size;
+    let size = bedtime_ui::theme::control_font(context.metrics);
     let mut x =
         rect.left() + tree::INSET + depth as f32 * tree::INDENT + if list { 4.0 } else { 18.0 };
     let tag = painter.text(

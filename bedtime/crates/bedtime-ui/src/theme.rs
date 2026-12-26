@@ -113,7 +113,9 @@ impl Syntax {
     }
 }
 
-/// A surface's sizes: font, padding, spacing and corners.
+/// A surface's sizes: the typographic base, the default control padding and
+/// the widget corner radius. Popup padding, menu spacing and control heights
+/// are derived from these by the tokens in `tokens` and `Theme::style`.
 #[derive(Component, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
@@ -121,15 +123,10 @@ pub struct Metrics {
     /// An installed family (see `fonts::InstalledFonts`); `None` is Bedfont.
     #[serde(default)]
     pub font_family: Option<String>,
+    /// Padding inside a control, and egui's own `button_padding`.
     pub padding: [f32; 2],
-    pub spacing: [f32; 2],
     /// Corner radius for ordinary widgets, independent of panels and popups.
     pub rounding: f32,
-    pub tooltip_padding: [f32; 2],
-    pub menu_padding: [f32; 2],
-    pub menu_spacing: [f32; 2],
-    pub popup_rounding: f32,
-    pub popup_gap: f32,
 }
 
 impl Default for Metrics {
@@ -137,14 +134,8 @@ impl Default for Metrics {
         Self {
             font_size: 15.5,
             font_family: None,
-            padding: [8.0, 3.0],
-            spacing: [10.0, 8.0],
+            padding: [6.0, 2.0],
             rounding: 4.0,
-            tooltip_padding: [12.0, 10.0],
-            menu_padding: [8.0, 6.0],
-            menu_spacing: [6.0, 4.0],
-            popup_rounding: 7.0,
-            popup_gap: 4.0,
         }
     }
 }
@@ -245,13 +236,12 @@ impl Theme {
 
 impl Metrics {
     /// These metrics `zoom` times bigger: text and the space around it.
-    /// Rounding and popups (menus, tooltips) stay as they are.
+    /// Rounding stays as it is.
     pub fn zoomed(&self, zoom: f32) -> Self {
         let scale = |[x, y]: [f32; 2]| [x * zoom, y * zoom];
         Self {
             font_size: self.font_size * zoom,
             padding: scale(self.padding),
-            spacing: scale(self.spacing),
             ..self.clone()
         }
     }
@@ -262,11 +252,7 @@ impl Metrics {
             || !FONT_SIZES.contains(&m.font_size)
             || m.padding
                 .into_iter()
-                .chain(m.spacing)
-                .chain(m.tooltip_padding)
-                .chain(m.menu_padding)
-                .chain(m.menu_spacing)
-                .chain([m.rounding, m.popup_rounding, m.popup_gap])
+                .chain([m.rounding])
                 .any(|v| !v.is_finite() || v < 0.0)
         {
             return Err(
@@ -275,6 +261,58 @@ impl Metrics {
         }
         Ok(())
     }
+}
+
+/// One step of `Space`, derived from the body font size.
+pub(crate) fn space_step(font_size: f32) -> f32 {
+    (font_size / 4.0).round().max(1.0)
+}
+
+/// Padding inside menus, popups and tooltips. Derived from the body font so
+/// it zooms with the UI and stays consistent across all overlay paths.
+pub(crate) fn overlay_margin(font_size: f32) -> [f32; 2] {
+    let step = space_step(font_size);
+    [step, (step * 0.75).round().max(1.0)]
+}
+
+/// Gap between a popup or tooltip and its anchor.
+pub(crate) fn popup_gap(font_size: f32) -> f32 {
+    (font_size / 4.0).round().max(1.0)
+}
+
+/// Vertical gap between menu items.
+pub(crate) fn menu_item_spacing(style: &egui::Style) -> f32 {
+    let font = style
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map_or(13.0, |font| font.size);
+    (font / 8.0).round().max(1.0)
+}
+
+/// A menu's style: flat item backgrounds, compact item spacing, and the
+/// theme's control padding (so custom `MenuItem`s and egui submenu headers
+/// line up).
+pub fn menu_style(style: &mut egui::Style) {
+    style.spacing.item_spacing.y = menu_item_spacing(style);
+    style.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+    style.visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
+    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+}
+
+/// A dialog/modal frame with enough room around its content to stand apart
+/// from menus. Dialogs do not share a menu's tight margin.
+pub fn dialog_frame(style: &egui::Style) -> egui::Frame {
+    let font = style
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map_or(15.5, |font| font.size);
+    let step = space_step(font);
+    egui::Frame::popup(style).inner_margin(egui::Margin::symmetric(
+        (step * 2.0).round() as i8,
+        (step * 1.5).round() as i8,
+    ))
 }
 
 impl Theme {
@@ -289,23 +327,25 @@ impl Theme {
         let mut style = base.clone();
         style.animation_time = 0.16;
         style.interaction.selectable_labels = false;
-        style.spacing.item_spacing = egui::vec2(m.spacing[0], m.spacing[1]);
+        let step = space_step(m.font_size);
+        style.spacing.item_spacing = egui::vec2(step * 2.0, step * 2.0);
         style.spacing.button_padding = egui::vec2(m.padding[0], m.padding[1]);
         // egui starts each row at `interact_size.y` and centres widgets on it.
-        // Make that exactly one control (a line of text plus button padding),
-        // so widgets that nest a row, like combo boxes and sliders, stay
-        // centred beside labels.
+        // Make that exactly one default control (a line of text plus button
+        // padding), so widgets that nest a row, like combo boxes and sliders,
+        // stay centred beside labels.
         style.spacing.interact_size.y = control_height(m);
         style.spacing.window_margin =
-            egui::Margin::symmetric(m.menu_padding[0] as i8, m.menu_padding[1] as i8);
+            egui::Margin::symmetric((step * 2.0).round() as i8, (step * 1.5).round() as i8);
+        let [overlay_x, overlay_y] = overlay_margin(m.font_size);
         style.spacing.menu_margin =
-            egui::Margin::symmetric(m.menu_padding[0] as i8, m.menu_padding[1] as i8);
-        style.spacing.menu_spacing = m.menu_spacing[0];
+            egui::Margin::symmetric(overlay_x.round() as i8, overlay_y.round() as i8);
         for (kind, font) in &mut style.text_styles {
             font.size = m.font_size
                 * match kind {
-                    egui::TextStyle::Heading => 1.25,
-                    egui::TextStyle::Small => 0.85,
+                    egui::TextStyle::Heading => 1.2,
+                    egui::TextStyle::Small => 0.8,
+                    egui::TextStyle::Button => 0.85,
                     _ => 1.0,
                 };
         }
@@ -318,7 +358,9 @@ impl Theme {
         style.visuals.selection.stroke = egui::Stroke::new(1.0, color(p.accent));
         style.visuals.hyperlink_color = color(p.accent);
         style.visuals.window_stroke = egui::Stroke::new(1.0, color(p.border));
-        style.visuals.window_corner_radius = egui::CornerRadius::same(m.popup_rounding as u8);
+        let popup_rounding = (m.rounding + 3.0).round() as u8;
+        style.visuals.window_corner_radius = egui::CornerRadius::same(popup_rounding);
+        style.visuals.menu_corner_radius = egui::CornerRadius::same(popup_rounding);
         // Controls are drawn in `surface`. Some themes make it nearly the
         // panel background, which would hide borderless parts (a slider's
         // rail), so lift it toward the text color until it stands out.
@@ -360,9 +402,20 @@ pub(crate) fn distinct(color: Rgba, background: Rgba, toward: Rgba) -> Rgba {
         .unwrap_or_else(|| mix(color, toward, 0.2))
 }
 
+/// The text size of a standard control.
+pub fn control_font(metrics: &Metrics) -> f32 {
+    metrics.font_size * 0.85
+}
+
+/// The side of an icon beside a standard control's text.
+pub fn control_icon(metrics: &Metrics) -> f32 {
+    (control_font(metrics) * 1.25).round()
+}
+
 /// The height of a standard control: buttons, combo boxes, sliders, toggles.
+/// This is `Control::height` for the surface.
 pub fn control_height(metrics: &Metrics) -> f32 {
-    (metrics.font_size * LINE_HEIGHT).ceil() + 2.0 * metrics.padding[1]
+    (control_font(metrics) * LINE_HEIGHT).ceil() + 2.0 * metrics.padding[1]
 }
 
 pub fn mix(a: Rgba, b: Rgba, amount: f32) -> Rgba {

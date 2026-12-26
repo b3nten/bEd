@@ -1,7 +1,7 @@
 //! ACP client configuration and its settings UI.
 use bedtime_persistence::StoreId;
 use bedtime_ui::{
-    BuiltinIcon, Button, Card, Size, Space, Text, TextField, TextRole, Tip, UiContext, draw, egui,
+    BuiltinIcon, Button, Card, Space, Text, TextField, TextRole, Tip, UiContext, draw, egui,
 };
 use bedtime_workbench::{
     BedtimeWorldExt as _,
@@ -170,7 +170,7 @@ fn clients_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer:
                         let del = ui.add(
                             Button::icon_only(BuiltinIcon::Trash, "Remove client")
                                 .ghost()
-                                .small(),
+                                ,
                         );
                         (&del).tip("Remove client");
                         if del.clicked() {
@@ -218,7 +218,7 @@ fn clients_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer:
                         Button::new("Add")
                             .icon(BuiltinIcon::Plus)
                             .primary()
-                            .size(Size::Sm),
+                            ,
                     );
                     if add_btn.clicked() {
                         clients.push(AcpClientConfig {

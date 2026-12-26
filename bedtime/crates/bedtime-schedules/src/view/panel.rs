@@ -166,7 +166,7 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
                                 .into()
                             },
                         )
-                        .size(Size::Sm),
+                        ,
                     );
                 });
             }
@@ -213,7 +213,7 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
                                     egui::pos2(x0 + (r.max.x - x0) * k, r.max.y),
                                 );
                             }
-                            if ui.add(Button::new("1×").small()).clicked() {
+                            if ui.add(Button::new("1×")).clicked() {
                                 view.time_zoom = 1.0;
                                 view.frame_fit_requested = true;
                             }
@@ -230,7 +230,7 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
                                     &[false, true],
                                     |slowest| if *slowest { "slowest" } else { "latest" }.into(),
                                 )
-                                .size(Size::Sm),
+                                ,
                             );
                         });
                     }
@@ -340,7 +340,7 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
                         names.sort();
                         for name in names {
                             Row::new().show(ui, |ui| {
-                                if ui.add(Button::new("show").small()).clicked() {
+                                if ui.add(Button::new("show")).clicked() {
                                     unhide_systems.push(name.clone());
                                 }
                                 let short = schedule
@@ -355,7 +355,7 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
                         names.sort();
                         for name in names {
                             Row::new().show(ui, |ui| {
-                                if ui.add(Button::new("show").small()).clicked() {
+                                if ui.add(Button::new("show")).clicked() {
                                     unhide_sets.push(name.clone());
                                 }
                                 ui.add(Text::new(format!("set {name}")));

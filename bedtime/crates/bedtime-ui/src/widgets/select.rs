@@ -16,7 +16,6 @@ pub struct Select<'a, T> {
     options: &'a [T],
     labels: Vec<String>,
     placeholder: String,
-    size: Size,
     width: Option<f32>,
     fill_width: bool,
     searchable: bool,
@@ -51,7 +50,6 @@ impl<'a, T: PartialEq + Clone> Select<'a, T> {
             options,
             labels: options.iter().map(label).collect(),
             placeholder: "Choose…".into(),
-            size: Size::default(),
             width: None,
             fill_width: false,
             searchable: false,
@@ -63,10 +61,6 @@ impl<'a, T: PartialEq + Clone> Select<'a, T> {
     /// Shown when the value is none of the options.
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = placeholder.into();
-        self
-    }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
         self
     }
     /// This wide, in points (as wide as its longest option, unless set).
@@ -100,9 +94,9 @@ impl<'a, T: PartialEq + Clone> Select<'a, T> {
 impl<T: PartialEq + Clone> egui::Widget for Select<'_, T> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = self.size.font(ui);
-        let padding = self.size.padding(ui);
-        let height = self.size.height(ui);
+        let font_size = Control::font(ui);
+        let padding = Control::padding(ui);
+        let height = Control::height(ui);
         let font = egui::FontId::proportional(font_size);
         let current = self.options.iter().position(|option| option == self.value);
         let shown = current.map_or(&self.placeholder, |index| &self.labels[index]);
@@ -139,7 +133,7 @@ impl<T: PartialEq + Clone> egui::Widget for Select<'_, T> {
         // A list of this select's own rows, at their own size: not a menu's
         // compact style.
         let popup = egui::Popup::menu(&response)
-            .style(|_: &mut egui::Style| {})
+            .style(theme::menu_style)
             .gap(Space::Xs.px(ui))
             .width(rect.width())
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -209,7 +203,7 @@ impl<T: PartialEq + Clone> egui::Widget for Select<'_, T> {
                 })
         });
         let mut chosen = None;
-        let (labels, searchable, size) = (&self.labels, self.searchable, self.size);
+        let (labels, searchable) = (&self.labels, self.searchable);
         let dividers = &self.dividers;
         popup.show(|ui| {
             let Some(state) = state.as_mut() else {
@@ -235,7 +229,6 @@ impl<T: PartialEq + Clone> egui::Widget for Select<'_, T> {
                     TextField::new(&mut state.query)
                         .hint("Search")
                         .label("Search")
-                        .size(size)
                         .fill_width()
                         .focus(!state.focused),
                 );
@@ -273,16 +266,14 @@ impl<T: PartialEq + Clone> egui::Widget for Select<'_, T> {
                 ui.add(Text::new("No matches").muted());
             }
             egui::ScrollArea::vertical()
-                .max_height(size.height(ui) * 9.5)
+                .max_height(Control::height(ui) * 9.5)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
                     let grouped = state.query.is_empty();
                     for row in rows {
                         if grouped && row > 0 && dividers.contains(&row) {
                             ui.add(super::Separator::new().space(Space::Xs));
                         }
                         let button = Button::new(&labels[row])
-                            .size(size)
                             .ghost()
                             .fill_width()
                             .align(egui::Align::Min)

@@ -19,7 +19,6 @@ pub struct Breadcrumbs {
     names: Vec<String>,
     icons: Vec<(usize, IconSource, egui::Color32)>,
     plain: Vec<usize>,
-    size: Size,
 }
 
 const SEPARATOR: &str = " › ";
@@ -30,18 +29,12 @@ impl Breadcrumbs {
             names: names.into_iter().map(Into::into).collect(),
             icons: Vec::new(),
             plain: Vec::new(),
-            size: Size::Sm,
         }
     }
 
     /// These names instead (when they're gathered after the icons are).
     pub fn names<N: Into<String>>(mut self, names: impl IntoIterator<Item = N>) -> Self {
         self.names = names.into_iter().map(Into::into).collect();
-        self
-    }
-    /// The size of their text (`Size::Sm`, unless set).
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
         self
     }
 
@@ -74,15 +67,15 @@ impl Breadcrumbs {
         }
         let services = ambient::services(ui.ctx());
         let p = &services.theme.palette;
-        let font = egui::FontId::proportional(self.size.font(ui));
+        let font = egui::FontId::proportional(Control::font(ui));
         let layout = |ui: &egui::Ui, text: &str| {
             ui.painter()
                 .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
         };
         let separator = layout(ui, SEPARATOR);
         let galleys: Vec<_> = self.names.iter().map(|name| layout(ui, name)).collect();
-        // An icon is as tall as the text, with a gap after it.
-        let side = font.size;
+        // An icon is sized for the text, with a gap after it.
+        let side = Control::icon(ui);
         let gap = (font.size * 0.3).round();
         let icon_of = |index: usize| self.icons.iter().find(|(at, ..)| *at == index);
         let widths: Vec<f32> = galleys

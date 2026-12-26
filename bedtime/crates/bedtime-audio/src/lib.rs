@@ -3,6 +3,7 @@
 //! floating bar plays, loops and sets the volume; another switches views.
 //! Space plays and pauses, Left and Right skip five seconds. The output
 //! device opens the first time something plays.
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{BuiltinIcon, Floating, UiContext, egui, theme};
 use bedtime_ui::{MenuItem, Separator, Slider, Space};
 #[cfg(feature = "persistence")]
@@ -333,7 +334,7 @@ fn draw(
     } else if response.clicked() {
         asked.toggle = true;
     }
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         if ui
             .add(MenuItem::new(if playing { "Pause" } else { "Play" }))
             .clicked()

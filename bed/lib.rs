@@ -22,6 +22,7 @@
 //! - [`handle_shell_command`]: for `main`, before anything else
 use bevy::{app::PluginGroupBuilder, prelude::*};
 
+pub mod celeste;
 pub mod git;
 pub mod mascots;
 pub mod runtime;
@@ -79,7 +80,7 @@ impl PluginGroup for BedPlugins {
             .add(bedtime::datatree::DataTreePlugin)
             .add(bedtime::schedules::SchedulesPlugin)
             .add(bedtime::notes::NotesPlugin)
-            .add(bedtime::acp::AcpPlugin)
+            .add(celeste::CelestePlugin)
             // In the status bar, last.
             .add(bedtime::frame_rate::FrameRatePlugin)
             .add(bedtime::automation::AutomationPlugin::from_env())

@@ -208,7 +208,8 @@ pub(crate) fn draw(ctx: &egui::Context, world: &mut World, surface: Entity) -> b
     let dialog = dialogs.front().unwrap();
     let id = egui::Id::new(("workbench-error-dialog", surface));
     let presentation = dialogs.presentation;
-    let response = egui::Modal::new(id).show(ctx, |ui| {
+    let frame = crate::theme::dialog_frame(&ctx.global_style());
+    let response = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
         let width = (ctx.content_rect().width() - 48.0).clamp(0.0, 460.0);
         ui.set_width(width);
         ui.add(Text::heading(&dialog.title));

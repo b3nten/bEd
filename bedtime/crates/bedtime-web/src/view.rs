@@ -13,7 +13,7 @@ use crate::{
     with_scheme,
 };
 use bedtime_ui::{BuiltinIcon, UiContext, UiWaker, egui};
-use bedtime_ui::{Button, Row, Size, Spinner, TextField};
+use bedtime_ui::{Button, Row, Spinner, TextField};
 use bedtime_workbench::BedtimeWorldExt as _;
 use bedtime_workbench::PanelsAppExt as _;
 use bedtime_workbench::{Panel, PanelInstance, PanelPresentation};
@@ -504,7 +504,7 @@ fn address_bar(ui: &mut egui::Ui, bar: &mut WebBar, loading: bool) -> Option<Go>
                     }
                 }
                 if loading {
-                    ui.add(Spinner::new().size(Size::Sm));
+                    ui.add(Spinner::new());
                 }
                 let edit = ui.add(
                     TextField::new(&mut bar.address)

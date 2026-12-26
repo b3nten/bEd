@@ -61,7 +61,7 @@ cargo run --locked --release -p bed -- /path/to/project
 
 bEd is the reference app for **bedtime**, a set of crates for building desktop apps with Bevy and egui. they live in [`bedtime/crates`](bedtime/crates):
 
-- **`bedtime-ui`:** themes, fonts, widgets, and layouts of tabbed panels.
+- **[`bedtime-ui`](bedtime/crates/bedtime-ui/README.md):** themes, fonts, widgets, viewers, and layouts of tabbed panels. Run `cargo run --locked -p bedui` for the [interactive showcase](src/bedui/main.rs).
 - **`bedtime-workbench`:** an app's services (actions and keys, menus, settings, the status bar, background work), with documents and workspaces as opt-in parts. `AppPlugins::new("Name")` is an app from its name.
 - **plugins:** each feature above is its own crate (`bedtime-code`, `bedtime-git`, `bedtime-terminal`, `bedtime-image`, ...) that an app adds as a Bevy plugin.
 - **`bedtime`:** the one dependency: every crate above re-exported behind a Cargo feature. [`src/hello`](src/hello/main.rs) is a whole app on it in about a hundred lines.

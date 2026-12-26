@@ -150,6 +150,7 @@ impl FileViewer {
                 let source = bedtime_filesystem::Filesystem::local()
                     .document_source(path)
                     .map_err(|e| e.to_string())?;
+                let detected_path = options.detected.then(|| DetectedFormatPath(source.path()));
                 let state = match (options.line, options.select_to) {
                     (Some(from), Some(to)) => M::state_selecting(from, to),
                     (Some((line, column)), None) => M::state_at_line(line, column),
@@ -182,9 +183,13 @@ impl FileViewer {
                 )?;
                 if let Some(document) = world.get::<DocumentReference>(panel).map(|r| r.document())
                 {
-                    world
-                        .entity_mut(document.entity())
-                        .insert(DocumentFormat(options.format));
+                    let mut entity = world.entity_mut(document.entity());
+                    entity.insert(DocumentFormat(options.format));
+                    if let Some(path) = detected_path {
+                        entity.insert(path);
+                    } else {
+                        entity.remove::<DetectedFormatPath>();
+                    }
                 }
                 Ok(panel)
             },
@@ -365,6 +370,35 @@ struct ResolvedPathOptions {
     viewer: ViewerId,
     preview: bool,
     format: FormatId,
+    detected: bool,
+}
+
+#[cfg(feature = "files")]
+#[derive(Component)]
+struct DetectedFormatPath(std::path::PathBuf);
+
+#[cfg(feature = "files")]
+pub(crate) fn refresh_document_formats(world: &mut World) {
+    let moved: Vec<_> = world
+        .query::<(Entity, &DetectedFormatPath)>()
+        .iter(world)
+        .filter_map(|(entity, previous)| {
+            let path = world.bedtime().document_file(DocumentId(entity));
+            (path.as_ref() != Some(&previous.0)).then_some((entity, path))
+        })
+        .collect();
+    for (entity, path) in moved {
+        if let Some(path) = path {
+            let format = world.bedtime().format_of(&path);
+            world
+                .entity_mut(entity)
+                .insert((DocumentFormat(format), DetectedFormatPath(path)));
+        } else {
+            world
+                .entity_mut(entity)
+                .remove::<(DocumentFormat, DetectedFormatPath)>();
+        }
+    }
 }
 
 /// The registered viewers.
@@ -633,6 +667,7 @@ impl Bedtime {
                 viewer,
                 preview: options.preview,
                 format,
+                detected: options.format.is_none(),
             },
         )
     }
@@ -1619,6 +1654,13 @@ mod tests {
             .unwrap();
         assert!(world.get::<TextView>(as_text).is_some());
         let document = world.get::<DocumentReference>(as_text).unwrap().document();
+        assert_eq!(world.bedtime().document_format(document), Some(TEXT));
+        let original = world.bedtime().document_file(document).unwrap();
+        let renamed = original.with_file_name("renamed.notes");
+        std::fs::rename(&original, &renamed).unwrap();
+        bedtime_filesystem::Filesystem::local().move_document_sources(&original, &renamed);
+        app.update();
+        let world = app.world_mut();
         assert_eq!(world.bedtime().document_format(document), Some(TEXT));
 
         // A restored viewer has its document's name but not its document:

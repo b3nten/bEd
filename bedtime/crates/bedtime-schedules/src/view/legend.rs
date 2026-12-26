@@ -36,7 +36,7 @@ pub(super) fn overlay(ui: &mut egui::Ui, mode: Mode, area: Rect, show: &mut bool
             .constrain_to(area)
             .show(&ctx, |ui| {
                 if ui
-                    .add(Button::new("legend").small())
+                    .add(Button::new("legend"))
                     .on_hover_text("what the symbols and colours mean")
                     .clicked()
                 {

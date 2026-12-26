@@ -384,7 +384,7 @@ struct Columns {
 
 impl Columns {
     fn new(ui: &egui::Ui, context: &UiContext<'_>, width: f32, lanes: usize) -> Self {
-        let size = context.metrics.font_size;
+        let size = bedtime_ui::theme::control_font(context.metrics);
         let font = egui::FontId::proportional(size);
         let small = egui::FontId::proportional((size * 0.86).round());
         let measure = |text: &str, font: &egui::FontId| {
@@ -738,7 +738,7 @@ fn draw_file(
         return response;
     }
     bedtime_ui::tree::paint_highlight(ui, ui.painter(), context, rect, &response, selected);
-    let size = context.metrics.font_size;
+    let size = bedtime_ui::theme::control_font(context.metrics);
     let font = egui::FontId::proportional(size);
     let small = egui::FontId::proportional((size * 0.86).round());
     let weak = ui.visuals().weak_text_color();
@@ -818,11 +818,7 @@ fn draw_detail(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     let close = ui
-                        .add(
-                            Button::icon_only(BuiltinIcon::Close, "Close details")
-                                .small()
-                                .ghost(),
-                        )
+                        .add(Button::icon_only(BuiltinIcon::Close, "Close details").ghost())
                         .tip("Close details");
                     if close.clicked() {
                         *asked = Some(Asked::Select(None));

@@ -1,10 +1,11 @@
+use bedtime_ui::ContextMenuExt as _;
 mod tree;
 use super::*;
 use crate::{ConflictChoice, RepositoryOperation};
 use bedtime_ui::Tip;
 use bedtime_ui::{
-    BuiltinIcon, Button, ListRow, MenuButton, MenuItem, Section, Separator, Size, Space, Text,
-    TextArea, TextField, Tone, UiContext, egui,
+    BuiltinIcon, Button, ListRow, MenuButton, MenuItem, Section, Separator, Space, Text, TextArea,
+    TextField, Tone, UiContext, egui,
 };
 use bedtime_workbench::BedtimeWorldExt as _;
 #[cfg(feature = "persistence")]
@@ -309,7 +310,7 @@ fn git_panel(
     } else {
         suggestion.unwrap_or_default()
     };
-    let button_height = Size::Lg.height(&composer);
+    let button_height = bedtime_ui::Control::height(&composer);
     let spacing = composer.spacing().item_spacing.y;
     let progress = session.progress();
     // Leave room below the message for the commit row (and progress row).
@@ -344,7 +345,7 @@ fn git_panel(
     bedtime_ui::Row::new()
         .gap(Space::Xs)
         .show(&mut composer, |ui| {
-            let mode = Button::icon_only(BuiltinIcon::ChevronDown, "Commit action").large();
+            let mode = Button::icon_only(BuiltinIcon::ChevronDown, "Commit action");
             let width =
                 (ui.available_width() - mode.width_in(ui) - ui.spacing().item_spacing.x).max(1.0);
             let label = match session.commit_mode {
@@ -354,7 +355,7 @@ fn git_panel(
             };
             let response = ui.add_enabled(
                 can_commit && accepts_actions,
-                Button::new(label).large().width(width),
+                Button::new(label).width(width),
             );
             if response.clicked() {
                 action = Some(Action::Operation(Operation::Commit {
@@ -394,7 +395,7 @@ fn git_panel(
     if let Some(progress) = progress {
         bedtime_ui::Row::new().show(&mut composer, |ui| {
             ui.add(Text::new(progress).muted());
-            if ui.add(Button::new("Cancel").small()).clicked() {
+            if ui.add(Button::new("Cancel")).clicked() {
                 action = Some(Action::Cancel);
             }
         });
@@ -418,12 +419,12 @@ fn draw_header(
         }
     });
     bedtime_ui::Row::new().gap(Space::Xs).show(ui, |ui| {
-        let tool = |icon, name: &str| Button::icon_only(icon, name).small().ghost();
+        let tool = |icon, name: &str| Button::icon_only(icon, name).ghost();
         let gap = ui.spacing().item_spacing.x;
         let tool_width = tool(BuiltinIcon::Settings, "").width_in(ui);
         let branch_width = (ui.available_width() - (tool_width + gap) * 5.0).max(24.0);
         ui.add_enabled_ui(enabled, |ui| {
-            let button = Button::new(branch).small().width(branch_width).dropdown();
+            let button = Button::new(branch).width(branch_width).dropdown();
             MenuButton::new(button)
                 .keep_open()
                 .min_width(220.0)
@@ -553,11 +554,7 @@ fn draw_header(
     if let Some(view) = &view {
         if !view.status.writable && !view.status.root.is_empty() {
             ui.add(Text::new("Open the repository root to change Git state.").muted());
-            if host.open_folder.is_some()
-                && ui
-                    .add(Button::new("Open repository root").small())
-                    .clicked()
-            {
+            if host.open_folder.is_some() && ui.add(Button::new("Open repository root")).clicked() {
                 *action = Some(Action::OpenRoot);
             }
         }
@@ -603,12 +600,10 @@ fn draw_header(
                     *action = Some(Action::Operation(operation));
                 }
             }
-            if ui.add(Button::new("Dismiss").small()).clicked() {
+            if ui.add(Button::new("Dismiss")).clicked() {
                 session.dismiss();
             }
-            if host.open_terminal.is_some()
-                && ui.add(Button::new("Open Git terminal").small()).clicked()
-            {
+            if host.open_terminal.is_some() && ui.add(Button::new("Open Git terminal")).clicked() {
                 *action = Some(Action::Terminal);
             }
         });
@@ -1233,7 +1228,7 @@ fn draw_row(
                     {
                         *action = Some(Action::Diff(entry.path.clone(), side, true));
                     }
-                    response.context_menu(|ui| {
+                    response.context_menu_styled(|ui| {
                         for (label, side) in [
                             ("Open unstaged diff", DiffSide::Unstaged),
                             ("Open staged diff", DiffSide::Staged),

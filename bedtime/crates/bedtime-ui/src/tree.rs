@@ -1,13 +1,13 @@
 //! Tree rows shared by Files, Git and Structure. Callers own rows, identity,
 //! viewport culling and actions; this module never reads a filesystem.
 use crate::Text;
-use crate::{BuiltinIcon, MotionPolicy, UiContext, egui};
+use crate::{BuiltinIcon, Control, MotionPolicy, UiContext, egui, theme};
 
 pub const INSET: f32 = 8.0;
 pub const INDENT: f32 = 16.0;
 
 pub fn row_height(context: &UiContext<'_>) -> f32 {
-    (context.metrics.font_size + 10.0).max(24.0)
+    theme::control_height(context.metrics)
 }
 
 /// A row's artwork. `label: None` reserves the name for an inline editor.
@@ -31,18 +31,18 @@ struct Placement {
 
 fn place(
     ui: &egui::Ui,
-    context: &UiContext<'_>,
+    _context: &UiContext<'_>,
     row: &Row<'_>,
     rect: egui::Rect,
     indent: f32,
     ink: egui::Color32,
 ) -> Placement {
     let x = rect.left() + INSET + row.depth as f32 * indent;
-    let side = context.metrics.font_size.min(18.0);
+    let side = Control::icon(ui);
     // Where the name starts: after the icon, if there's one.
     let name_x = x + 18.0 + row.icon.map_or(0.0, |_| side + 5.0);
     let galley = row.label.map(|label| {
-        let font = egui::FontId::proportional(context.metrics.font_size);
+        let font = egui::FontId::proportional(Control::font(ui));
         let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, ink);
         job.wrap.max_width = (rect.right() - x - 42.0).max(0.0);
         job.wrap.max_rows = 1;
@@ -106,7 +106,7 @@ pub fn paint_row(
 ) {
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha.clamp(0.0, 1.0));
-    let side = context.metrics.font_size.min(18.0);
+    let side = Control::icon(ui);
     let ink = if row.selected {
         crate::rainbow_ink(ui, context.motion)
     } else {

@@ -1360,7 +1360,7 @@ impl EditorView {
                                         for action in &self.diff.actions {
                                             let response = controls.add_enabled(
                                                 action.enabled,
-                                                Button::new(&action.label).small(),
+                                                Button::new(&action.label),
                                             );
                                             diff_controls.push((action.id, chunk, response.rect));
                                             if response.clicked() {

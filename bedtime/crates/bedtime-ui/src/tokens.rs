@@ -45,43 +45,37 @@ impl Space {
     }
 }
 
-/// A control's size: its text, its padding and so its height.
+/// The one control size: its text, icon, padding and height.
+///
+/// Controls share `theme::control_font`, `theme::control_icon` and
+/// `theme::control_height`, so inputs, menus and custom-drawn rows all line
+/// up at one density.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Size {
-    Sm,
-    #[default]
-    Md,
-    Lg,
-}
+pub struct Control;
 
-impl Size {
-    pub const ALL: [Self; 3] = [Self::Sm, Self::Md, Self::Lg];
-
+impl Control {
     /// The size of a control's text.
-    pub fn font(self, ui: &egui::Ui) -> f32 {
-        body(ui)
-            * match self {
-                Self::Sm => 0.85,
-                Self::Md => 1.0,
-                Self::Lg => 1.1,
-            }
+    pub fn font(ui: &egui::Ui) -> f32 {
+        body(ui) * 0.85
     }
 
-    /// The space inside a control, around its content. `Md` is the theme's
-    /// own padding.
-    pub fn padding(self, ui: &egui::Ui) -> egui::Vec2 {
-        let padding = ui.spacing().button_padding;
-        match self {
-            Self::Sm => egui::vec2(padding.x * 0.75, (padding.y * 0.67).round()),
-            Self::Md => padding,
-            Self::Lg => egui::vec2(padding.x * 1.75, padding.y * 2.0),
-        }
+    /// The side of an icon beside a control's text. Icons sit a little larger
+    /// than the em size so their artwork, which has its own inset, reads at
+    /// the same visual weight as the text.
+    pub fn icon(ui: &egui::Ui) -> f32 {
+        (Self::font(ui) * 1.25).round()
     }
 
-    /// A control's height: a line of its text and its padding. `Md` is
-    /// `theme::control_height`.
-    pub fn height(self, ui: &egui::Ui) -> f32 {
-        (self.font(ui) * theme::LINE_HEIGHT).ceil() + 2.0 * self.padding(ui).y
+    /// The space inside a control, around its content: the theme's
+    /// `button_padding`.
+    pub fn padding(ui: &egui::Ui) -> egui::Vec2 {
+        ui.spacing().button_padding
+    }
+
+    /// A control's height: a line of its text and its padding. This is
+    /// `theme::control_height` for the surface's metrics.
+    pub fn height(ui: &egui::Ui) -> f32 {
+        (Self::font(ui) * theme::LINE_HEIGHT).ceil() + 2.0 * Self::padding(ui).y
     }
 }
 
@@ -163,10 +157,10 @@ impl TextRole {
     pub fn size(self, ui: &egui::Ui) -> f32 {
         body(ui)
             * match self {
-                Self::Caption => 0.85,
-                Self::Body => 1.0,
-                Self::Title => 1.1,
-                Self::Heading => 1.4,
+                Self::Caption => 0.8,
+                Self::Body => 0.85,
+                Self::Title => 1.0,
+                Self::Heading => 1.2,
             }
     }
 

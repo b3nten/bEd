@@ -2,7 +2,14 @@
 //! A playground (`src/bedui`) lists them; a story is a function, so it's
 //! also a usage example that has to compile.
 use crate::{BuiltinIcon, Theme, prelude::*, theme};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+mod showcase;
+pub mod viewers;
+pub mod viewport;
 
 /// A component, shown: `draw` adds it to the `Ui`, asking `Knobs` for what
 /// can be changed.
@@ -13,94 +20,34 @@ pub struct Story {
     pub draw: fn(&mut egui::Ui, &mut Knobs),
 }
 
-/// bedtime-ui's own stories.
 pub fn builtin() -> Vec<Story> {
+    let story = |group, name, draw: fn(&mut Ui, &mut Knobs)| Story { group, name, draw };
     vec![
-        Story {
-            group: "Foundations",
-            name: "Tokens",
-            draw: tokens,
-        },
-        Story {
-            group: "Components",
-            name: "Button",
-            draw: button,
-        },
-        Story {
-            group: "Components",
-            name: "Text",
-            draw: text,
-        },
-        Story {
-            group: "Components",
-            name: "Checkbox and Toggle",
-            draw: checks,
-        },
-        Story {
-            group: "Components",
-            name: "Text Field",
-            draw: text_field,
-        },
-        Story {
-            group: "Components",
-            name: "Select",
-            draw: select,
-        },
-        Story {
-            group: "Components",
-            name: "Segmented",
-            draw: segmented,
-        },
-        Story {
-            group: "Components",
-            name: "Slider",
-            draw: slider,
-        },
-        Story {
-            group: "Components",
-            name: "Color Field",
-            draw: color_field,
-        },
-        Story {
-            group: "Components",
-            name: "Text Area",
-            draw: text_area,
-        },
-        Story {
-            group: "Components",
-            name: "List Row and Menu",
-            draw: lists,
-        },
-        Story {
-            group: "Components",
-            name: "Breadcrumbs",
-            draw: breadcrumbs,
-        },
-        Story {
-            group: "Components",
-            name: "Table",
-            draw: table,
-        },
-        Story {
-            group: "Components",
-            name: "Spinner",
-            draw: spinner,
-        },
-        Story {
-            group: "Layout",
-            name: "Section and Separator",
-            draw: sections,
-        },
-        Story {
-            group: "Layout",
-            name: "Row and Column",
-            draw: stacks,
-        },
-        Story {
-            group: "Layout",
-            name: "Card",
-            draw: cards,
-        },
+        story("Start here", "Overview", showcase::overview),
+        story("Foundations", "Tokens", tokens),
+        story("Foundations", "Palette", showcase::palette),
+        story("Foundations", "Icons", showcase::icons),
+        story("Foundations", "Text", text),
+        story("Foundations", "Link and Tip", showcase::links),
+        story("Controls", "Button", button),
+        story("Controls", "Checkbox and Toggle", checks),
+        story("Controls", "Segmented", segmented),
+        story("Controls", "Select", select),
+        story("Controls", "Slider", slider),
+        story("Fields", "Text Field", text_field),
+        story("Fields", "Text Area", text_area),
+        story("Fields", "Number Field", showcase::number_field),
+        story("Fields", "Color Field", color_field),
+        story("Navigation", "List Row and Menu", lists),
+        story("Navigation", "Submenu and ComboBox", showcase::menu),
+        story("Navigation", "Breadcrumbs", breadcrumbs),
+        story("Feedback", "Badge", showcase::badge),
+        story("Feedback", "Progress Bar", showcase::progress),
+        story("Feedback", "Spinner", spinner),
+        story("Layout", "Section and Separator", sections),
+        story("Layout", "Row and Column", stacks),
+        story("Layout", "Card", cards),
+        story("Layout", "Table", table),
     ]
 }
 
@@ -111,6 +58,7 @@ pub fn builtin() -> Vec<Story> {
 pub struct Knobs {
     values: HashMap<&'static str, Value>,
     declared: Vec<(&'static str, Vec<String>)>,
+    viewers: egui::util::IdTypeMap,
 }
 
 #[derive(Clone)]
@@ -124,6 +72,16 @@ impl Knobs {
     /// Before a story draws: forget which knobs the last frame asked for.
     pub fn begin(&mut self) {
         self.declared.clear();
+    }
+
+    fn viewer_state<T: Send + 'static>(
+        &mut self,
+        ui: &Ui,
+        initial: impl FnOnce() -> T,
+    ) -> Arc<Mutex<T>> {
+        self.viewers
+            .get_temp_mut_or_insert_with(ui.id(), || Arc::new(Mutex::new(initial())))
+            .clone()
     }
 
     fn declare(&mut self, name: &'static str, options: Vec<String>, initial: Value) -> &Value {
@@ -179,10 +137,7 @@ impl Knobs {
                         ui.add(Text::caption(*name).muted());
                         Row::new().gap(Space::Xs).wrap().show(ui, |ui| {
                             for (index, option) in options.iter().enumerate() {
-                                let button = Button::new(option)
-                                    .small()
-                                    .ghost()
-                                    .selected(*chosen == index);
+                                let button = Button::new(option).ghost().selected(*chosen == index);
                                 if ui.add(button).clicked() {
                                     *chosen = index;
                                 }
@@ -197,7 +152,7 @@ impl Knobs {
 
 fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
     Column::new().gap(Space::Sm).show(ui, |ui| {
-        ui.add(Text::caption(title).muted());
+        ui.add(Text::new(title).strong());
         content(ui);
     });
 }
@@ -209,7 +164,7 @@ fn stateful<T: Clone + Send + Sync + 'static>(
     initial: impl FnOnce() -> T,
     content: impl FnOnce(&mut egui::Ui, &mut T),
 ) {
-    let id = egui::Id::new(("bedtime-story", name));
+    let id = ui.make_persistent_id(("bedtime-story", name));
     let mut state = ui
         .data(|data| data.get_temp::<T>(id))
         .unwrap_or_else(initial);
@@ -219,7 +174,6 @@ fn stateful<T: Clone + Send + Sync + 'static>(
 
 fn checks(ui: &mut egui::Ui, knobs: &mut Knobs) {
     let label = knobs.text("Label", "Wrap long lines");
-    let size = knobs.choice("Size", &[Size::Md, Size::Sm, Size::Lg]);
     let disabled = knobs.toggle("Disabled", false);
 
     stateful(
@@ -229,37 +183,22 @@ fn checks(ui: &mut egui::Ui, knobs: &mut Knobs) {
         |ui, values| {
             Column::new().gap(Space::Xl).show(ui, |ui| {
                 section(ui, "Checkbox", |ui| {
-                    ui.add_enabled(!disabled, Checkbox::new(&mut values[0], &label).size(size));
+                    ui.add_enabled(!disabled, Checkbox::new(&mut values[0], &label));
                     ui.add_enabled(
                         !disabled,
-                        Checkbox::new(&mut values[1], "Show hidden files").size(size),
+                        Checkbox::new(&mut values[1], "Show hidden files"),
                     );
                     let (all, any) = (values[0] && values[1], values[0] || values[1]);
                     let mut both = all;
-                    let some = Checkbox::new(&mut both, "Both of the above")
-                        .size(size)
-                        .indeterminate(any && !all);
+                    let some =
+                        Checkbox::new(&mut both, "Both of the above").indeterminate(any && !all);
                     if ui.add_enabled(!disabled, some).changed() {
                         (values[0], values[1]) = (both, both);
                     }
                 });
                 section(ui, "Toggle", |ui| {
-                    ui.add_enabled(
-                        !disabled,
-                        Toggle::new(&mut values[2], "Autosave").size(size),
-                    );
-                    ui.add_enabled(
-                        !disabled,
-                        Toggle::new(&mut values[3], "Reduce motion").size(size),
-                    );
-                });
-                section(ui, "Every size", |ui| {
-                    Row::new().gap(Space::Lg).show(ui, |ui| {
-                        for size in Size::ALL {
-                            ui.add(Checkbox::new(&mut values[0], format!("{size:?}")).size(size));
-                            ui.add(Toggle::new(&mut values[2], format!("{size:?}")).size(size));
-                        }
-                    });
+                    ui.add_enabled(!disabled, Toggle::new(&mut values[2], "Autosave"));
+                    ui.add_enabled(!disabled, Toggle::new(&mut values[3], "Reduce motion"));
                 });
             });
         },
@@ -268,7 +207,6 @@ fn checks(ui: &mut egui::Ui, knobs: &mut Knobs) {
 
 fn text_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
     let hint = knobs.text("Hint", "Search files");
-    let size = knobs.choice("Size", &[Size::Md, Size::Sm, Size::Lg]);
     let icon = knobs.toggle("Icon", true);
     let clearable = knobs.toggle("Clearable", true);
     let fill = knobs.toggle("Fill width", false);
@@ -287,8 +225,8 @@ fn text_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
         Column::new().gap(Space::Xl).show(ui, |ui| {
             section(ui, "With the controls", |ui| {
                 let mut field = TextField::new(&mut values[0])
+                    .label("Search files")
                     .hint(&hint)
-                    .size(size)
                     .invalid(invalid);
                 if icon {
                     field = field.icon(BuiltinIcon::Search);
@@ -301,22 +239,12 @@ fn text_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
                 }
                 ui.add_enabled(!disabled, field);
             });
-            section(ui, "Every size", |ui| {
-                Row::new().gap(Space::Sm).show(ui, |ui| {
-                    for size in Size::ALL {
-                        ui.add(
-                            TextField::new(&mut values[1])
-                                .label("Address")
-                                .size(size)
-                                .width(180.0),
-                        );
-                    }
-                });
-            });
             section(ui, "Beside a button", |ui| {
                 Row::new().gap(Space::Sm).show(ui, |ui| {
                     ui.add(TextField::new(&mut values[1]).label("Address").width(260.0));
-                    ui.add(Button::new("Send").primary());
+                    if ui.add(Button::new("Copy address").primary()).clicked() {
+                        ui.ctx().copy_text(values[1].clone());
+                    }
                 });
             });
             section(
@@ -326,7 +254,6 @@ fn text_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
                     ui.add(
                         TextField::new(&mut values[1])
                             .label("Title")
-                            .size(Size::Lg)
                             .plain()
                             .width(320.0),
                     );
@@ -380,18 +307,25 @@ const LANGUAGES: [&str; 24] = [
 ];
 
 fn select(ui: &mut egui::Ui, knobs: &mut Knobs) {
-    let size = knobs.choice("Size", &[Size::Md, Size::Sm, Size::Lg]);
     let fill = knobs.toggle("Fill width", false);
     let disabled = knobs.toggle("Disabled", false);
 
     stateful(
         ui,
         "select",
-        || ("GET", "Rust", "Nothing"),
+        || {
+            (
+                "GET",
+                "Rust",
+                "Nothing",
+                "https://example.com".to_owned(),
+                String::new(),
+            )
+        },
         |ui, values| {
             Column::new().gap(Space::Xl).show(ui, |ui| {
                 section(ui, "With the controls", |ui| {
-                    let mut select = Select::new(&mut values.0, &METHODS).size(size);
+                    let mut select = Select::new(&mut values.0, &METHODS);
                     if fill {
                         select = select.fill_width();
                     }
@@ -404,9 +338,7 @@ fn select(ui: &mut egui::Ui, knobs: &mut Knobs) {
                     |ui| {
                         ui.add_enabled(
                             !disabled,
-                            Select::new(&mut values.1, &LANGUAGES)
-                                .size(size)
-                                .searchable(),
+                            Select::new(&mut values.1, &LANGUAGES).searchable(),
                         );
                         ui.add(Text::caption(format!("Chosen: {}", values.1)).muted());
                     },
@@ -417,10 +349,14 @@ fn select(ui: &mut egui::Ui, knobs: &mut Knobs) {
                 section(ui, "In a row", |ui| {
                     Row::new().gap(Space::Sm).show(ui, |ui| {
                         ui.add(Select::new(&mut values.0, &METHODS));
-                        let mut address = "https://example.com".to_owned();
-                        ui.add(TextField::new(&mut address).label("Address").width(240.0));
-                        ui.add(Button::new("Send").primary());
+                        ui.add(TextField::new(&mut values.3).label("Address").width(240.0));
+                        if ui.add(Button::new("Preview").primary()).clicked() {
+                            values.4 = format!("{} {}", values.0, values.3);
+                        }
                     });
+                    if !values.4.is_empty() {
+                        ui.add(Text::new(&values.4).wrap());
+                    }
                 });
             });
         },
@@ -430,7 +366,6 @@ fn select(ui: &mut egui::Ui, knobs: &mut Knobs) {
 const VIEWS: [&str; 6] = ["Graph", "Lanes", "Arcs", "Timeline", "Flame", "List"];
 
 fn segmented(ui: &mut egui::Ui, knobs: &mut Knobs) {
-    let size = knobs.choice("Size", &[Size::Md, Size::Sm, Size::Lg]);
     let disabled = knobs.toggle("Disabled", false);
 
     stateful(
@@ -440,13 +375,8 @@ fn segmented(ui: &mut egui::Ui, knobs: &mut Knobs) {
         |ui, values| {
             Column::new().gap(Space::Xl).show(ui, |ui| {
                 section(ui, "With the controls", |ui| {
-                    ui.add_enabled(!disabled, Segmented::new(&mut values.0, &VIEWS).size(size));
+                    ui.add_enabled(!disabled, Segmented::new(&mut values.0, &VIEWS));
                     ui.add(Text::caption(format!("Chosen: {}", values.0)).muted());
-                });
-                section(ui, "Every size", |ui| {
-                    for size in Size::ALL {
-                        ui.add(Segmented::new(&mut values.1, &["Day", "Week", "Month"]).size(size));
-                    }
                 });
                 section(ui, "Two options, named by a function", |ui| {
                     ui.add(Segmented::with(&mut values.2, &[false, true], |slowest| {
@@ -464,7 +394,8 @@ fn segmented(ui: &mut egui::Ui, knobs: &mut Knobs) {
     );
 }
 
-fn sections(ui: &mut egui::Ui, _: &mut Knobs) {
+fn sections(ui: &mut egui::Ui, knobs: &mut Knobs) {
+    let spacing = knobs.choice("Separator space", &Space::ALL);
     stateful(
         ui,
         "sections",
@@ -494,7 +425,7 @@ fn sections(ui: &mut egui::Ui, _: &mut Knobs) {
                     ui.scope(|ui| {
                         ui.set_max_width(320.0);
                         ui.add(Text::new("71 systems"));
-                        ui.add(Separator::new());
+                        ui.add(Separator::new().space(spacing));
                         ui.add(Text::new("6 sets"));
                         ui.add(Separator::new().space(Space::Xl));
                         ui.add(Text::new("26 ordering edges").muted());
@@ -502,10 +433,9 @@ fn sections(ui: &mut egui::Ui, _: &mut Knobs) {
                 });
                 section(ui, "Separator, in a row", |ui| {
                     Row::new().show(ui, |ui| {
-                        ui.add(Button::new("Cut").ghost());
-                        ui.add(Button::new("Copy").ghost());
-                        ui.add(Separator::new());
-                        ui.add(Button::new("Paste").ghost());
+                        ui.add(Text::new("71 systems"));
+                        ui.add(Separator::new().space(spacing));
+                        ui.add(Text::new("6 sets"));
                     });
                 });
             });
@@ -514,7 +444,6 @@ fn sections(ui: &mut egui::Ui, _: &mut Knobs) {
 }
 
 fn slider(ui: &mut egui::Ui, knobs: &mut Knobs) {
-    let size = knobs.choice("Size", &[Size::Md, Size::Sm, Size::Lg]);
     let fill = knobs.toggle("Fill width", false);
     let disabled = knobs.toggle("Disabled", false);
 
@@ -525,9 +454,7 @@ fn slider(ui: &mut egui::Ui, knobs: &mut Knobs) {
         |ui, values| {
             Column::new().gap(Space::Xl).show(ui, |ui| {
                 section(ui, "With the controls", |ui| {
-                    let mut slider = Slider::new(&mut values.0, 0.0..=1.0)
-                        .label("Opacity")
-                        .size(size);
+                    let mut slider = Slider::new(&mut values.0, 0.0..=1.0).label("Opacity");
                     if fill {
                         slider = slider.fill_width();
                     }
@@ -579,7 +506,7 @@ fn slider(ui: &mut egui::Ui, knobs: &mut Knobs) {
                                 .label("Zoom"),
                         );
                         ui.add(Text::new(format!("{:.2}×", values.2)));
-                        if ui.add(Button::new("1×").small()).clicked() {
+                        if ui.add(Button::new("1×")).clicked() {
                             values.2 = 1.0;
                         }
                     });
@@ -589,10 +516,10 @@ fn slider(ui: &mut egui::Ui, knobs: &mut Knobs) {
     );
 }
 
-fn color_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
-    let size = knobs.choice("Size", &[Size::Md, Size::Sm, Size::Lg]);
+fn color_field(ui: &mut egui::Ui, _knobs: &mut Knobs) {
+    let current = Theme::of(ui);
     let initial = || {
-        let palette = &Theme::dark().palette;
+        let palette = &current.palette;
         [palette.accent, palette.error, palette.selection]
     };
     stateful(ui, "color-field", initial, |ui, colors| {
@@ -605,7 +532,7 @@ fn color_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
                     {
                         table.row(|ui| {
                             ui.add(Text::new(*name));
-                            ui.add(ColorField::new(color).size(size));
+                            ui.add(ColorField::new(color));
                         });
                     }
                 });
@@ -660,8 +587,9 @@ fn text_area(ui: &mut egui::Ui, knobs: &mut Knobs) {
     });
 }
 
-fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
+fn lists(ui: &mut egui::Ui, knobs: &mut Knobs) {
     let theme = Theme::of(ui);
+    let busy = knobs.toggle("Busy row", true);
     let methods = [
         ("GET", Tone::Success, "List users"),
         (
@@ -674,8 +602,8 @@ fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
     stateful(
         ui,
         "lists",
-        || (0_usize, String::new()),
-        |ui, values| {
+        || (0_usize, String::new(), "main", "Tree", [false, true]),
+        |ui, (selected, action, branch, view, flags)| {
             Column::new().gap(Space::Xl).show(ui, |ui| {
                 section(
                     ui,
@@ -688,25 +616,25 @@ fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
                                 let color = theme::color(tone.rgba(&theme.palette));
                                 let row = ListRow::new(*name)
                                     .tag(*method, color, "DELETE")
-                                    .selected(values.0 == index)
-                                    .busy(index == 1);
+                                    .selected(*selected == index)
+                                    .busy(busy && index == 1);
                                 let response = ui.add(row);
                                 if response.clicked() {
-                                    values.0 = index;
+                                    *selected = index;
                                 }
-                                response.context_menu(|ui| {
+                                response.context_menu_styled(|ui| {
                                     if ui.add(MenuItem::new("Duplicate").shortcut("⌘D")).clicked()
                                     {
-                                        values.1 = format!("Duplicated {name}");
+                                        *action = format!("Duplicated {name}");
                                     }
                                     if ui.add(MenuItem::new("Delete…").danger()).clicked() {
-                                        values.1 = format!("Deleted {name}");
+                                        *action = format!("Deleted {name}");
                                     }
                                 });
                             }
                         });
-                        if !values.1.is_empty() {
-                            ui.add(Text::caption(&values.1).muted());
+                        if !action.is_empty() {
+                            ui.add(Text::caption(&*action).muted());
                         }
                     },
                 );
@@ -715,9 +643,15 @@ fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
                     "A button that opens a menu (MenuButton), and a row with a detail",
                     |ui| {
                         Row::new().show(ui, |ui| {
-                            MenuButton::new(Button::new("main").dropdown()).show(ui, |ui| {
-                                let _ = ui.add(MenuItem::new("develop"));
-                                let _ = ui.add(MenuItem::new("main").checked(true));
+                            MenuButton::new(Button::new(*branch).dropdown()).show(ui, |ui| {
+                                for name in ["develop", "main"] {
+                                    if ui
+                                        .add(MenuItem::new(name).checked(*branch == name))
+                                        .clicked()
+                                    {
+                                        *branch = name;
+                                    }
+                                }
                             });
                             MenuButton::new(
                                 Button::icon_only(BuiltinIcon::Settings, "Options").ghost(),
@@ -725,10 +659,16 @@ fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
                             .keep_open()
                             .show(ui, |ui| {
                                 ui.add(Text::caption("View as").muted());
-                                let _ = ui.add(MenuItem::new("List").checked(false).keep_open());
-                                let _ = ui.add(MenuItem::new("Tree").checked(true).keep_open());
+                                for name in ["List", "Tree"] {
+                                    if ui
+                                        .add(MenuItem::new(name).checked(*view == name).keep_open())
+                                        .clicked()
+                                    {
+                                        *view = name;
+                                    }
+                                }
                             });
-                            ui.add(Button::new("A long name, cut to fit").width(140.0));
+                            ui.add(Badge::new(*view));
                         });
                         ui.scope(|ui| {
                             ui.set_max_width(320.0);
@@ -753,7 +693,7 @@ fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
                 section(ui, "Menu items, as a menu shows them", |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_width(220.0);
-                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         let _ = ui.add(
                             MenuItem::new("New File")
                                 .icon(BuiltinIcon::NewFile)
@@ -768,9 +708,18 @@ fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
                 section(ui, "Checked items (a tick when on)", |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_width(220.0);
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        let _ = ui.add(MenuItem::new("Show Hidden Files").checked(false));
-                        let _ = ui.add(MenuItem::new("Show Ignored Files").checked(true));
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (name, flag) in ["Show Hidden Files", "Show Ignored Files"]
+                            .into_iter()
+                            .zip(flags)
+                        {
+                            if ui
+                                .add(MenuItem::new(name).checked(*flag).keep_open())
+                                .clicked()
+                            {
+                                *flag = !*flag;
+                            }
+                        }
                     });
                 });
             });
@@ -778,8 +727,7 @@ fn lists(ui: &mut egui::Ui, _: &mut Knobs) {
     );
 }
 
-fn breadcrumbs(ui: &mut egui::Ui, knobs: &mut Knobs) {
-    let size = knobs.choice("Size", &[Size::Sm, Size::Md, Size::Lg]);
+fn breadcrumbs(ui: &mut egui::Ui, _knobs: &mut Knobs) {
     let path = ["bed", "bedtime", "crates", "bedtime-ui", "src", "widgets"];
     stateful(
         ui,
@@ -788,26 +736,24 @@ fn breadcrumbs(ui: &mut egui::Ui, knobs: &mut Knobs) {
         |ui, at| {
             Column::new().gap(Space::Xl).show(ui, |ui| {
                 section(ui, "With the controls (click one to go there)", |ui| {
-                    if let Some(index) = Breadcrumbs::new(path[..=*at].iter().copied())
-                        .size(size)
-                        .show(ui)
-                    {
+                    if let Some(index) = Breadcrumbs::new(path[..=*at].iter().copied()).show(ui) {
                         *at = index;
                     }
-                    if *at + 1 < path.len() && ui.add(Button::new("Back down").small()).clicked() {
+                    if *at + 1 < path.len() && ui.add(Button::new("Back down")).clicked() {
                         *at = path.len() - 1;
                     }
                 });
                 section(ui, "With icons, and a menu on each (show_with)", |ui| {
                     let tint = theme::color(Theme::of(ui).palette.accent);
                     let _ = Breadcrumbs::new(["cats.rs", "impl Cat", "meow"])
-                        .size(size)
                         .icon(1, BuiltinIcon::Box, tint)
                         .icon(2, BuiltinIcon::SymbolFunction, tint)
                         .show_with(ui, |_, index, crumb| {
-                            egui::Popup::menu(crumb).show(|ui| {
-                                ui.add(MenuItem::new(format!("Beside number {index}")));
-                            });
+                            egui::Popup::menu(crumb)
+                                .style(theme::menu_style)
+                                .show(|ui| {
+                                    ui.add(MenuItem::new(format!("Beside number {index}")));
+                                });
                         });
                 });
                 section(ui, "Too narrow: the first ones go", |ui| {
@@ -815,7 +761,7 @@ fn breadcrumbs(ui: &mut egui::Ui, knobs: &mut Knobs) {
                         ui.set_max_width(220.0);
                         outlined(ui, |ui| {
                             ui.set_width(220.0);
-                            let _ = Breadcrumbs::new(path).size(size).show(ui);
+                            let _ = Breadcrumbs::new(path).show(ui);
                         });
                     });
                 });
@@ -864,7 +810,9 @@ fn table(ui: &mut egui::Ui, knobs: &mut Knobs) {
                         table.row(|ui| {
                             ui.add(Text::new(name).strong());
                             ui.add(Text::new(value).tone(tone));
-                            ui.add(Button::new("Copy").small().ghost());
+                            if ui.add(Button::new("Copy").ghost()).clicked() {
+                                ui.ctx().copy_text(value.into());
+                            }
                         });
                     }
                 });
@@ -873,19 +821,15 @@ fn table(ui: &mut egui::Ui, knobs: &mut Knobs) {
     });
 }
 
-fn spinner(ui: &mut egui::Ui, _: &mut Knobs) {
+fn spinner(ui: &mut egui::Ui, knobs: &mut Knobs) {
+    let tone = knobs.choice("Tone", &Tone::ALL);
+    let label = knobs.text("Label", "Sending…");
+    let ink = theme::color(tone.rgba(&Theme::of(ui).palette));
     Column::new().gap(Space::Xl).show(ui, |ui| {
-        section(ui, "Every size", |ui| {
-            Row::new().gap(Space::Lg).show(ui, |ui| {
-                for size in Size::ALL {
-                    ui.add(Spinner::new().size(size));
-                }
-            });
-        });
         section(ui, "Beside text", |ui| {
             Row::new().show(ui, |ui| {
-                ui.add(Spinner::new());
-                ui.add(Text::new("Sending… 1.2 s"));
+                ui.add(Spinner::new().color(ink));
+                ui.add(Text::new(label).tone(tone));
             });
         });
     });
@@ -894,33 +838,38 @@ fn spinner(ui: &mut egui::Ui, _: &mut Knobs) {
 fn button(ui: &mut egui::Ui, knobs: &mut Knobs) {
     let label = knobs.text("Label", "Save changes");
     let variant = knobs.choice("Variant", &Variant::ALL);
-    let size = knobs.choice("Size", &Size::ALL);
     let icon = knobs.toggle("Icon", false);
     let fill = knobs.toggle("Fill width", false);
     let disabled = knobs.toggle("Disabled", false);
 
     Column::new().gap(Space::Xl).show(ui, |ui| {
         section(ui, "With the controls", |ui| {
-            let mut button = Button::new(label).variant(variant).size(size);
+            let mut button = Button::new(label).variant(variant);
             if icon {
                 button = button.icon(BuiltinIcon::Plus);
             }
             if fill {
                 button = button.fill_width();
             }
-            ui.add_enabled(!disabled, button);
-        });
-        section(ui, "Every variant and size", |ui| {
-            for size in Size::ALL {
-                Row::new().gap(Space::Sm).show(ui, |ui| {
-                    for variant in Variant::ALL {
-                        let button = Button::new(format!("{variant:?}"))
-                            .variant(variant)
-                            .size(size);
-                        ui.add_enabled(!disabled, button);
+            stateful(
+                ui,
+                "presses",
+                || 0_usize,
+                |ui, presses| {
+                    if ui.add_enabled(!disabled, button).clicked() {
+                        *presses += 1;
                     }
-                });
-            }
+                    ui.add(Text::caption(format!("Clicks: {presses}")).muted());
+                },
+            );
+        });
+        section(ui, "Every variant", |ui| {
+            Row::new().gap(Space::Sm).show(ui, |ui| {
+                for variant in Variant::ALL {
+                    let button = Button::new(format!("{variant:?}")).variant(variant);
+                    ui.add_enabled(!disabled, button);
+                }
+            });
         });
         section(ui, "With icons", |ui| {
             Row::new().gap(Space::Sm).show(ui, |ui| {
@@ -930,14 +879,8 @@ fn button(ui: &mut egui::Ui, knobs: &mut Knobs) {
                 ui.add(Button::new("Delete").icon(BuiltinIcon::Trash).danger());
             });
             Row::new().gap(Space::Xs).show(ui, |ui| {
-                for size in Size::ALL {
-                    ui.add(Button::icon_only(BuiltinIcon::Settings, "Settings").size(size));
-                    ui.add(
-                        Button::icon_only(BuiltinIcon::Close, "Close")
-                            .size(size)
-                            .ghost(),
-                    );
-                }
+                ui.add(Button::icon_only(BuiltinIcon::Settings, "Settings"));
+                ui.add(Button::icon_only(BuiltinIcon::Close, "Close").ghost());
             });
         });
     });
@@ -1007,12 +950,35 @@ fn cards(ui: &mut egui::Ui, knobs: &mut Knobs) {
                     card = card.fill_width();
                 }
                 card.show(ui, |ui| {
-                    ui.add(Text::title("Permission requested"));
-                    ui.add(Text::new("Run cargo test in this folder").wrap());
-                    Row::new().show(ui, |ui| {
-                        ui.add(Button::new("Allow").primary().small());
-                        ui.add(Button::new("Reject").small());
-                    });
+                    stateful(
+                        ui,
+                        "decision",
+                        || None,
+                        |ui, decision| {
+                            ui.add(Text::title("Review request"));
+                            ui.add(Text::new("Add the draft to the reading list?").wrap());
+                            Row::new().wrap().show(ui, |ui| {
+                                if let Some(accepted) = *decision {
+                                    let (name, status) = if accepted {
+                                        ("Added", Tone::Success)
+                                    } else {
+                                        ("Skipped", Tone::Neutral)
+                                    };
+                                    ui.add(Badge::new(name).tone(status));
+                                    if ui.add(Button::new("Undo").ghost()).clicked() {
+                                        *decision = None;
+                                    }
+                                } else {
+                                    if ui.add(Button::new("Add draft").primary()).clicked() {
+                                        *decision = Some(true);
+                                    }
+                                    if ui.add(Button::new("Skip")).clicked() {
+                                        *decision = Some(false);
+                                    }
+                                }
+                            });
+                        },
+                    );
                 });
             });
         });
@@ -1105,11 +1071,12 @@ fn tokens(ui: &mut egui::Ui, _: &mut Knobs) {
                 });
             }
         });
-        section(ui, "Size (a control's height)", |ui| {
+        section(ui, "Control", |ui| {
             Row::new().gap(Space::Md).show(ui, |ui| {
-                for size in Size::ALL {
-                    ui.add(Button::new(format!("{size:?} {}", size.height(ui))).size(size));
-                }
+                ui.add(Button::new(format!(
+                    "Control · {} high",
+                    Control::height(ui)
+                )));
             });
         });
         section(ui, "Radius", |ui| {

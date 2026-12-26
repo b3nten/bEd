@@ -16,7 +16,7 @@ use crate::{
 };
 use agent_client_protocol::v1::schema::AvailableCommand;
 use bedtime_ui::{
-    BuiltinIcon, Button, Row, Size, Spinner, Text, Tip, Tone, UiContext, ViewUi, draw, egui,
+    BuiltinIcon, Button, Row, Spinner, Text, Tip, Tone, UiContext, ViewUi, draw, egui,
     picker::PickerState,
 };
 #[cfg(feature = "persistence")]
@@ -312,9 +312,7 @@ fn draw_acp_panel(
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let reconnect = ui.add(
-                                Button::icon_only(BuiltinIcon::RefreshCw, "Reconnect")
-                                    .ghost()
-                                    .small(),
+                                Button::icon_only(BuiltinIcon::RefreshCw, "Reconnect").ghost(),
                             );
                             (&reconnect).tip("Restart agent connection");
                             if reconnect.clicked() {
@@ -323,7 +321,7 @@ fn draw_acp_panel(
 
                             match &status {
                                 ConnectionStatus::Connecting => {
-                                    ui.add(Spinner::new().size(Size::Sm));
+                                    ui.add(Spinner::new());
                                     ui.add(Text::caption("Connecting…").muted());
                                 }
                                 ConnectionStatus::Connected => {

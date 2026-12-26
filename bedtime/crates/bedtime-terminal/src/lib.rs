@@ -424,7 +424,7 @@ impl Panel for TerminalPanel {
                                 TerminalStatus::Exited(_)
                                     | TerminalStatus::Failed(_)
                                     | TerminalStatus::Moved
-                            ) && ui.add(Button::new("Restart").small()).clicked()
+                            ) && ui.add(Button::new("Restart")).clicked()
                             {
                                 state.restart();
                             }

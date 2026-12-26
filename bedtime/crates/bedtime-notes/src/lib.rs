@@ -9,11 +9,10 @@
 //!
 //! Drawing reads the notes and returns what was asked (`Intent`s); `apply`
 //! makes them changes to the document, right after drawing.
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::Tip;
 use bedtime_ui::{BuiltinIcon, UiContext, ViewUi, draw, egui, theme};
-use bedtime_ui::{
-    Button, MenuItem, Row, Separator, Size, Space, Spinner, Text, TextArea, TextField,
-};
+use bedtime_ui::{Button, MenuItem, Row, Separator, Space, Spinner, Text, TextArea, TextField};
 use bedtime_workbench::PanelsAppExt as _;
 use bedtime_workbench::{
     BedtimeWorldExt, ByteModel, DocumentHandle, DocumentModel, DocumentReference, DocumentStatus,
@@ -655,7 +654,7 @@ fn sidebar(
                     view.renaming = Some((id, note.title.clone()));
                     view.focus_rename = true;
                 }
-                response.context_menu(|ui| {
+                response.context_menu_styled(|ui| {
                     if ui.add(MenuItem::new("Rename")).clicked() {
                         view.renaming = Some((id, note.title.clone()));
                         view.focus_rename = true;
@@ -674,11 +673,11 @@ fn sidebar(
                 if view.confirm_delete == Some(id) {
                     Row::new().show(ui, |ui| {
                         ui.add(Text::new("Delete?").muted());
-                        if ui.add(Button::new("Delete").small()).clicked() {
+                        if ui.add(Button::new("Delete")).clicked() {
                             intents.push(Intent::Delete(id));
                             view.confirm_delete = None;
                         }
-                        if ui.add(Button::new("Cancel").small()).clicked() {
+                        if ui.add(Button::new("Cancel")).clicked() {
                             view.confirm_delete = None;
                         }
                     });
@@ -766,7 +765,6 @@ fn editor(
                     .id(title_id)
                     .hint("Untitled")
                     .label("Title")
-                    .size(Size::Lg)
                     .plain()
                     .fill_width(),
             )
@@ -815,7 +813,7 @@ fn editor(
 /// A selectable row of the list: its label cut to fit.
 fn row(ui: &mut egui::Ui, context: &UiContext<'_>, selected: bool, text: &str) -> egui::Response {
     let p = &context.theme.palette;
-    let height = context.metrics.font_size + 10.0;
+    let height = theme::control_height(context.metrics);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::click(),
@@ -838,7 +836,10 @@ fn row(ui: &mut egui::Ui, context: &UiContext<'_>, selected: bool, text: &str) -
     let x = rect.left() + 6.0;
     let mut job = egui::text::LayoutJob::single_section(
         text.to_owned(),
-        egui::TextFormat::simple(egui::FontId::proportional(context.metrics.font_size), ink),
+        egui::TextFormat::simple(
+            egui::FontId::proportional(theme::control_font(context.metrics)),
+            ink,
+        ),
     );
     job.wrap = egui::text::TextWrapping {
         max_width: (rect.right() - 6.0 - x).max(0.0),

@@ -5,6 +5,7 @@ use super::{
     InstalledServers, ServerCatalog, ServerEntry, ServerSettings, ServerStatus, config::resolve,
     restart, server_states,
 };
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{BuiltinIcon, UiContext, UiFrame, ViewUi, draw, egui, theme};
 use bedtime_ui::{
     Button, MenuItem, Row, Section, Space, Table, Text, TextArea, TextField, Tip, Toggle, Tone,
@@ -463,7 +464,7 @@ fn server_card(
     // The menu is on the name and status: a whole-card target would sit on
     // top of the buttons and take their clicks.
     for target in menu_targets {
-        target.context_menu(|ui| card_menu(ui, entry, found, running, asked));
+        target.context_menu_styled(|ui| card_menu(ui, entry, found, running, asked));
     }
     frame.ui.add_space(6.0);
 }

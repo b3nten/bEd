@@ -188,6 +188,70 @@ fn shown_files_sync_get_diagnostics_and_go_to_definitions() {
 }
 
 #[test]
+fn renaming_an_open_file_switches_language_servers_without_editing() {
+    use bedtime_code::syntax::DocumentSyntax;
+    use bedtime_filesystem::Filesystem;
+    use bedtime_workbench::FormatId;
+
+    let (mut app, root, panel) = host("file-rename", "basic");
+    let world = app.world_mut();
+    let document = world.get::<DocumentReference>(panel).unwrap().document();
+    let mut servers = world.resource_mut::<LanguageServers>();
+    let mut typescript = servers.0["rust"].clone();
+    typescript.name = "typescript-language-server".into();
+    typescript.arguments[2] = root.join("typescript.jsonl").to_string_lossy().into();
+    servers.0.insert("typescript".into(), typescript);
+    let rename = |from: &str, to: &str| {
+        let (from, to) = (root.join(from), root.join(to));
+        std::fs::rename(&from, &to).unwrap();
+        Filesystem::local().move_document_sources(&from, &to);
+    };
+    let ready = |world: &mut World| {
+        server(world, panel).is_some_and(|connection| connection.diagnostics.is_some())
+    };
+    until(&mut app, "Rust diagnostics", ready);
+    let rust = server(app.world(), panel).unwrap().server;
+    rename("main.rs", "main.ts");
+    app.update();
+    assert_eq!(
+        app.world().bedtime().document_format(document),
+        Some(FormatId("typescript"))
+    );
+    until(&mut app, "TypeScript diagnostics", ready);
+    let connection = server(app.world(), panel).unwrap();
+    assert_eq!(connection.language, "typescript");
+    assert_ne!(connection.server, rust);
+
+    rename("main.ts", "main.rs");
+    until(&mut app, "Rust diagnostics again", ready);
+    assert_eq!(server(app.world(), panel).unwrap().server, rust);
+    let world = app.world_mut();
+    let handle = world
+        .bedtime()
+        .cast_document::<TextBuffer>(document)
+        .unwrap();
+    world
+        .bedtime_mut()
+        .edit_document(
+            handle,
+            0,
+            BufferEdit::new(0..0, " "),
+            EditOptions::new("Typing"),
+        )
+        .unwrap();
+    rename("main.rs", "main.txt");
+    app.update();
+    assert!(server(app.world(), panel).is_none());
+    assert!(
+        app.world()
+            .get::<DocumentSyntax>(document.entity())
+            .is_none()
+    );
+    assert_eq!(text(app.world(), panel), " fn main() {}\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn code_actions_rename_references_and_formatting_change_code() {
     let (mut app, root, panel) = host("edits", "basic");
     until(&mut app, "the server is ready", |world| {

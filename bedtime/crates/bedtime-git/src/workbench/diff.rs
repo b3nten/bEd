@@ -14,9 +14,7 @@ use bedtime_document::{
     DocumentSource, MemorySource, SourceError, SourceId, SourceLoad, SourceVersion, TextBuffer,
 };
 use bedtime_ui::Tip;
-use bedtime_ui::{
-    BuiltinIcon, Button, Segmented, Separator, Size, Spinner, Text, Tone, UiContext, egui,
-};
+use bedtime_ui::{BuiltinIcon, Button, Segmented, Separator, Spinner, Text, Tone, UiContext, egui};
 use bedtime_workbench::BedtimeWorldExt as _;
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -673,8 +671,7 @@ impl Panel for DiffPanel {
                         let mut side = staged;
                         let sides = Segmented::with(&mut side, &[false, true], |staged| {
                             if *staged { "Staged" } else { "Changes" }.into()
-                        })
-                        .size(Size::Sm);
+                        });
                         if ui.add(sides).changed() {
                             asked = Some(Asked::Side(side));
                         }
@@ -697,7 +694,7 @@ impl Panel for DiffPanel {
                 if let Some(error) = &error {
                     bedtime_ui::Row::new().show(ui, |ui| {
                         ui.add(Text::new(error).tone(Tone::Error));
-                        if ui.add(Button::new("Dismiss").small()).clicked() {
+                        if ui.add(Button::new("Dismiss")).clicked() {
                             asked = Some(Asked::Dismiss);
                         }
                     });

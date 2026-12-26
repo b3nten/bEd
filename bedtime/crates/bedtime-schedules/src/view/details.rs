@@ -231,7 +231,7 @@ fn system_details(
         if !f.access_available && !f.exclusive && !f.apply_deferred {
             ui.add(Text::new("access not captured").color(style::warn()));
         }
-        if ui.add(Button::new("hide").small()).clicked() {
+        if ui.add(Button::new("hide")).clicked() {
             *hide = Some(NodeRef::System(ix));
         }
     });
@@ -423,12 +423,12 @@ fn set_details(
         .is_some_and(|s| s.collapsed_sets.contains(&set.name));
     Row::new().show(ui, |ui| {
         if ui
-            .add(Button::new(if collapsed { "expand" } else { "collapse" }).small())
+            .add(Button::new(if collapsed { "expand" } else { "collapse" }))
             .clicked()
         {
             *toggle_collapse = Some(set.name.clone());
         }
-        if ui.add(Button::new("hide").small()).clicked() {
+        if ui.add(Button::new("hide")).clicked() {
             *hide = Some(NodeRef::Set(ix));
         }
     });

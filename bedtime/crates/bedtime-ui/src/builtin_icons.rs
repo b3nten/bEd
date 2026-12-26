@@ -162,4 +162,5 @@ icon_catalog! {
     ChevronUp => "chevron-up",
     PanelLeft => "panel-left",
     Bot => "bot",
+    Wrench => "wrench",
 }

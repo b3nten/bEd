@@ -154,6 +154,14 @@ impl Style {
             ws.text.color = self.visuals.selection.stroke.color;
         }
 
+        // Buttons resolve their font from `TextStyle::Button`, matching the
+        // fallback font `Button::new` gives its atoms. This lets applications
+        // size buttons separately from body text.
+        let mut text_style = ws.text;
+        text_style.font_id = self
+            .override_font_id
+            .clone()
+            .unwrap_or_else(|| TextStyle::Button.resolve(self));
         ButtonStyle {
             frame: Frame {
                 fill: visuals.weak_bg_fill,
@@ -165,7 +173,7 @@ impl Style {
                 .into(),
                 ..Default::default()
             },
-            text_style: ws.text,
+            text_style,
         }
     }
 

@@ -7,7 +7,7 @@
 //! panel drawn by a system, or inside `draw::with_world`.
 use crate::actions::InvocationContext;
 use crate::actions::{Action, ActionId, ActionRequest, ActionRequests, ActionsWorldExt};
-use bedtime_ui::{Button, IconSource, Size, Variant, draw, egui};
+use bedtime_ui::{Button, IconSource, Variant, draw, egui};
 use bevy::prelude::*;
 use std::marker::PhantomData;
 
@@ -24,7 +24,6 @@ pub struct ActionButton<A: Action> {
     text: Option<String>,
     icon: Option<IconSource>,
     variant: Variant,
-    size: Size,
     action: PhantomData<fn() -> A>,
 }
 
@@ -36,7 +35,6 @@ impl<A: Action> ActionButton<A> {
             text: None,
             icon: None,
             variant: Variant::default(),
-            size: Size::default(),
             action: PhantomData,
         }
     }
@@ -70,10 +68,6 @@ impl<A: Action> ActionButton<A> {
     pub fn ghost(self) -> Self {
         self.variant(Variant::Ghost)
     }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
-    }
 }
 
 impl<A: Action> Default for ActionButton<A> {
@@ -90,9 +84,8 @@ impl<A: Action> egui::Widget for ActionButton<A> {
         let keys = actions
             .shortcut_for(&id, self.context)
             .map(|chord| chord.label());
-        let mut button = Button::new(self.text.unwrap_or_else(|| A::LABEL.into()))
-            .variant(self.variant)
-            .size(self.size);
+        let mut button =
+            Button::new(self.text.unwrap_or_else(|| A::LABEL.into())).variant(self.variant);
         if let Some(icon) = self.icon {
             button = button.icon(icon);
         }

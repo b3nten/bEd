@@ -3,6 +3,7 @@
 use crate::BedtimeWorldExt as _;
 use crate::actions::ActionRequests;
 use crate::menus::*;
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{MenuItem, Separator, Space, Submenu, UiFrame, egui};
 
 /// Where an entry was last drawn, for tests and automation. Native menus are
@@ -55,7 +56,10 @@ pub fn draw_menu_bar(
     let inner = available.shrink2(egui::vec2(padding, 0.0));
     let mut row = frame.ui.new_child(egui::UiBuilder::new().max_rect(inner));
     row.set_clip_rect(frame.ui.clip_rect().intersect(inner));
+    let style = egui::containers::menu::MenuConfig::new().style(bedtime_ui::theme::menu_style);
     let response = egui::MenuBar::new()
+        .style(bedtime_ui::theme::menu_style)
+        .config(style)
         .ui(&mut row, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
@@ -90,7 +94,9 @@ pub fn draw_menu_button(
         .menus()
         .snapshot(root, InvocationContext::Focused)?;
     let response = button(frame);
-    egui::Popup::menu(&response).show(|ui| draw_entries(ui, world, &menu.entries));
+    egui::Popup::menu(&response)
+        .style(bedtime_ui::theme::menu_style)
+        .show(|ui| draw_entries(ui, world, &menu.entries));
     Ok(())
 }
 
@@ -102,7 +108,7 @@ pub fn draw_popup_menu(
     context: InvocationContext,
 ) -> Result<(), String> {
     let menu = world.bedtime().menus().snapshot(root, context)?;
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         draw_entries(ui, world, &menu.entries);
     });
     Ok(())

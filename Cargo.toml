@@ -31,10 +31,19 @@ bedtime = { workspace = true, features = [
     "markdown", "datatree", "table", "sqlite", "diagram", "hex",
     "image", "audio", "video", "model", "font",
     "http_client", "web", "notes", "schedules", "mascots",
-    "cat", "frame_rate", "acp",
+    "cat", "frame_rate",
 ] }
 bevy_egui.workspace = true
+bedtime-ui.workspace = true
 bevy = { workspace = true, features = ["std", "async_executor", "multi_threaded", "bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_winit", "bevy_log", "png", "keyboard", "mouse", "x11", "wayland"] }
+# Celeste chat, linked locally for now (`../cait`).
+celeste-client.workspace = true
+celeste-core.workspace = true
+celeste-protocol.workspace = true
+celeste-media.workspace = true
+async-channel.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
 
 [workspace]
 members = [
@@ -127,6 +136,12 @@ bedtime-cat = { path = "bedtime/crates/bedtime-cat" }
 bedtime-frame-rate = { path = "bedtime/crates/bedtime-frame-rate" }
 bedtime-acp = { path = "bedtime/crates/bedtime-acp" }
 agent-client-protocol = { version = "5.6.1", features = ["process"] }
+celeste-client = { path = "../cait/crates/celeste-client" }
+celeste-core = { path = "../cait/crates/celeste-core" }
+celeste-protocol = { path = "../cait/crates/celeste-protocol" }
+celeste-media = { path = "../cait/crates/celeste-media" }
+async-channel = "2"
+tokio = { version = "1.54.1", features = ["rt", "time", "sync", "macros"] }
 wgpu = "=30.0.1"
 bevy = { version = "=0.20.0", default-features = false }
 egui = "=0.36.2"

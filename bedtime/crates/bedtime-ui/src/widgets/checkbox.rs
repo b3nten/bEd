@@ -9,7 +9,6 @@ use crate::{ambient, motion, theme, tokens::*};
 pub struct Checkbox<'a> {
     value: &'a mut bool,
     label: String,
-    size: Size,
     indeterminate: bool,
 }
 
@@ -18,13 +17,8 @@ impl<'a> Checkbox<'a> {
         Self {
             value,
             label: label.into(),
-            size: Size::default(),
             indeterminate: false,
         }
-    }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
     }
     /// Drawn as neither: some of what it stands for is on, some isn't.
     pub fn indeterminate(mut self, indeterminate: bool) -> Self {
@@ -36,8 +30,8 @@ impl<'a> Checkbox<'a> {
 impl egui::Widget for Checkbox<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = self.size.font(ui);
-        let height = self.size.height(ui);
+        let font_size = Control::font(ui);
+        let height = Control::height(ui);
         let side = (font_size * 1.05).round();
         let gap = (font_size * 0.5).round();
         let galley = (!self.label.is_empty()).then(|| {
@@ -137,7 +131,6 @@ impl egui::Widget for Checkbox<'_> {
 pub struct Toggle<'a> {
     value: &'a mut bool,
     label: String,
-    size: Size,
 }
 
 impl<'a> Toggle<'a> {
@@ -145,20 +138,15 @@ impl<'a> Toggle<'a> {
         Self {
             value,
             label: label.into(),
-            size: Size::default(),
         }
-    }
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
     }
 }
 
 impl egui::Widget for Toggle<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = self.size.font(ui);
-        let height = self.size.height(ui);
+        let font_size = Control::font(ui);
+        let height = Control::height(ui);
         // A track a little inside the control's height.
         let track_size = egui::vec2((height * 1.6).round(), height - 6.0);
         let gap = (font_size * 0.6).round();

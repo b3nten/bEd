@@ -195,7 +195,7 @@ impl PickerRows for Commands {
         let text = bedtime_ui::theme::color(palette.text);
         let accent = bedtime_ui::theme::color(palette.accent);
         let muted = bedtime_ui::theme::color(palette.muted);
-        let font = egui::FontId::proportional(context.metrics.font_size);
+        let font = egui::FontId::proportional(bedtime_ui::theme::control_font(context.metrics));
         let shortcut = command.shortcut.map(|chord| {
             ui.fonts_mut(|fonts| fonts.layout_no_wrap(chord.label(), font.clone(), muted))
         });
@@ -377,8 +377,10 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) -> bool {
         egui::Align2::CENTER_TOP,
         egui::vec2(0.0, screen.height() * 0.12),
     );
+    let frame = bedtime_ui::theme::dialog_frame(&ctx.global_style());
     let shown = egui::Modal::new(id.with("modal"))
         .area(area)
+        .frame(frame)
         .backdrop_color(egui::Color32::from_black_alpha(48))
         .show(&ctx, |ui| {
             ui.set_width(width);

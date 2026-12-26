@@ -5,6 +5,7 @@
 //! skip five seconds. Files aren't read into memory: the player reads them.
 use bedtime_document::DocumentModel;
 use bedtime_filesystem::{ByteModel, FileModel};
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{BuiltinIcon, Floating, UiFrame, theme};
 #[cfg(target_os = "macos")]
 use bedtime_ui::{Checkbox, MenuItem, Separator, Slider, Space};
@@ -325,7 +326,7 @@ fn draw(
             ui.ctx().request_repaint();
             ui.put(
                 egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(24.0)),
-                bedtime_ui::Spinner::new().size(bedtime_ui::Size::Lg),
+                bedtime_ui::Spinner::new(),
             );
             return;
         }
@@ -390,7 +391,7 @@ fn draw(
             }
         });
     }
-    response.context_menu(|ui| {
+    response.context_menu_styled(|ui| {
         if ui
             .add(MenuItem::new(if is_playing { "Pause" } else { "Play" }))
             .clicked()

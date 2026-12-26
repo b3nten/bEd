@@ -12,9 +12,10 @@ use crate::{
     content::{self, Content, Kind},
     json, send,
 };
+use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{
     BuiltinIcon, Button, Checkbox, CodeView, ListRow, MenuItem, Row, Segmented, Select, Separator,
-    Size, Space, Spinner, Table, Text, TextArea, TextField, Tone, UiContext, ViewUi,
+    Space, Spinner, Table, Text, TextArea, TextField, Tone, UiContext, ViewUi,
     data::{DataTree, Value},
     draw, egui,
     hex::HexViewer,
@@ -536,7 +537,7 @@ fn sidebar(ui: &mut egui::Ui, d: &mut Draw) {
                     d.shown.selected = Some(id);
                     d.shown.variables = false;
                 }
-                response.context_menu(|ui| {
+                response.context_menu_styled(|ui| {
                     if ui.add(MenuItem::new("Duplicate")).clicked() {
                         d.intents.push(Intent::Duplicate(id));
                     }
@@ -547,11 +548,11 @@ fn sidebar(ui: &mut egui::Ui, d: &mut Draw) {
                 if d.view.confirm_delete == Some(id) {
                     Row::new().gap(Space::Xs).show(ui, |ui| {
                         ui.add(Text::new("Delete?").muted());
-                        if ui.add(Button::new("Delete").small().danger()).clicked() {
+                        if ui.add(Button::new("Delete").danger()).clicked() {
                             d.intents.push(Intent::Delete(id));
                             d.view.confirm_delete = None;
                         }
-                        if ui.add(Button::new("Cancel").small()).clicked() {
+                        if ui.add(Button::new("Cancel")).clicked() {
                             d.view.confirm_delete = None;
                         }
                     });
@@ -587,7 +588,6 @@ fn request(ui: &mut egui::Ui, d: &mut Draw, id: u64) {
     ui.add(
         TextField::new(&mut request.name)
             .hint("Untitled")
-            .size(Size::Lg)
             .plain()
             .fill_width(),
     );
@@ -816,7 +816,7 @@ fn response(ui: &mut egui::Ui, d: &mut Draw, received: &Received) {
         if d.view.response_tab == ResponseTab::Body && received.text.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add(Button::new("Copy").small())
+                    .add(Button::new("Copy"))
                     .on_hover_text("Copy the body shown")
                     .clicked()
                 {
@@ -831,10 +831,7 @@ fn response(ui: &mut egui::Ui, d: &mut Draw, received: &Received) {
                 }
                 let tree = d.view.json == JsonMode::Tree && received.tree.is_some();
                 if !tree {
-                    let wrap = Button::new("Wrap")
-                        .small()
-                        .ghost()
-                        .selected(!d.view.no_wrap);
+                    let wrap = Button::new("Wrap").ghost().selected(!d.view.no_wrap);
                     if ui.add(wrap).on_hover_text("Wrap long lines").clicked() {
                         d.view.no_wrap = !d.view.no_wrap;
                     }
@@ -846,17 +843,14 @@ fn response(ui: &mut egui::Ui, d: &mut Draw, received: &Received) {
                     if received.tree.is_some() {
                         modes.push(JsonMode::Tree);
                     }
-                    ui.add(
-                        Segmented::with(&mut d.view.json, &modes, |mode| {
-                            match mode {
-                                JsonMode::Raw => "Raw",
-                                JsonMode::Indented => "JSON",
-                                JsonMode::Tree => "Tree",
-                            }
-                            .into()
-                        })
-                        .size(Size::Sm),
-                    );
+                    ui.add(Segmented::with(&mut d.view.json, &modes, |mode| {
+                        match mode {
+                            JsonMode::Raw => "Raw",
+                            JsonMode::Indented => "JSON",
+                            JsonMode::Tree => "Tree",
+                        }
+                        .into()
+                    }));
                 }
             });
         }

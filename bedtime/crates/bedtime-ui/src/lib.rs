@@ -37,11 +37,12 @@ pub mod widgets;
 /// What a panel or a component is written with.
 pub mod prelude {
     pub use crate::draw::{self, PanelUi, ViewUi};
-    pub use crate::tokens::{Radius, Size, Space, TextRole, Tone};
+    pub use crate::tokens::{Control, Radius, Space, TextRole, Tone};
     pub use crate::widgets::{
-        Breadcrumbs, Button, Card, Checkbox, ColorField, Column, Link, ListRow, MenuButton,
-        MenuItem, NumberField, Row, Section, Segmented, Select, Separator, Slider, Spinner,
-        Submenu, Table, TableRows, Text, TextArea, TextField, Tip, Toggle, UiEdit, Variant,
+        Badge, Breadcrumbs, Button, Card, Checkbox, ColorField, Column, ContextMenuExt, Link,
+        ListRow, MenuButton, MenuItem, NumberField, ProgressBar, Row, Section, Segmented, Select,
+        Separator, Slider, Spinner, Submenu, Table, TableRows, Text, TextArea, TextField, Tip,
+        Toggle, UiEdit, Variant,
     };
     pub use egui::{self, Response, Ui, Widget};
 }
@@ -64,12 +65,13 @@ pub use links::{ExternalOpener, LinksWorldExt, open_with_system, request_open_ex
 pub use motion::{MotionPolicy, ease};
 use std::sync::Mutex;
 pub use theme::{Metrics, Theme};
-pub use tokens::{Radius, Size, Space, TextRole, Tone};
+pub use tokens::{Control, Radius, Space, TextRole, Tone};
 pub use viewport::{UiViewport, free_layer, viewport_image};
 pub use widgets::{
-    Breadcrumbs, Button, Card, Checkbox, ColorField, Column, Link, ListRow, MenuButton, MenuItem,
-    NumberField, Row, Section, Segmented, Select, Separator, Slider, Spinner, Submenu, Table,
-    TableRows, Text, TextArea, TextField, Tip, Toggle, UiEdit, Variant,
+    Badge, Breadcrumbs, Button, Card, Checkbox, ColorField, Column, ContextMenuExt, Link, ListRow,
+    MenuButton, MenuItem, NumberField, ProgressBar, Row, Section, Segmented, Select, Separator,
+    Slider, Spinner, Submenu, Table, TableRows, Text, TextArea, TextField, Tip, Toggle, UiEdit,
+    Variant,
 };
 
 /// While this resource exists, each frame's AccessKit tree (every widget's
@@ -479,8 +481,6 @@ impl<'services> UiFrame<'services> {
     pub fn icon_ink_button(&mut self, icon: impl Into<IconSource>, side: f32) -> egui::Response {
         let icon = icon.into();
         let size = egui::vec2(side, side);
-        let pixels = (side * self.ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-        let texture = self.icons.lock().unwrap().texture(&icon, pixels);
         let padding = self.ui.spacing().button_padding;
         let (rect, response) = self
             .ui
@@ -506,14 +506,10 @@ impl<'services> UiFrame<'services> {
             p.accent,
             pressed * 0.4,
         ));
-        if let Some(texture) = texture {
-            self.ui.painter().image(
-                texture,
-                egui::Rect::from_center_size(rect.center(), size),
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                ink,
-            );
-        }
+        self.icons
+            .lock()
+            .unwrap()
+            .paint(self.ui.painter(), &icon, rect.center(), side, ink);
         response
     }
 
@@ -523,15 +519,10 @@ impl<'services> UiFrame<'services> {
         response: &egui::Response,
         draw: impl FnOnce(UiFrame<'_>) -> R,
     ) -> Option<R> {
-        let mut tooltip = egui::Tooltip::for_enabled(response).gap(self.metrics.popup_gap);
-        tooltip.popup = tooltip
-            .popup
-            .frame(
-                egui::Frame::popup(self.ui.style()).inner_margin(egui::Margin::symmetric(
-                    self.metrics.tooltip_padding[0] as i8,
-                    self.metrics.tooltip_padding[1] as i8,
-                )),
-            );
+        let gap = crate::theme::popup_gap(self.metrics.font_size);
+        // Frame::popup uses the theme's menu margin, the same padding as
+        // menus and the other tooltip paths.
+        let tooltip = egui::Tooltip::for_enabled(response).gap(gap);
         tooltip
             .show(|ui| draw(self.for_view(self.view, ui)))
             .map(|response| response.inner)
