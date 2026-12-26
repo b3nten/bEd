@@ -158,11 +158,18 @@ impl WorkerReport {
     }
 }
 
+/// An attachment on a sent user message, keeping its bytes for inline
+/// thumbnail previews.
+pub struct UserAttachment {
+    pub label: String,
+    pub attachment: Attachment,
+}
+
 /// One row of the chat transcript.
 pub enum Entry {
     User {
         text: String,
-        attachments: Vec<String>,
+        attachments: Vec<UserAttachment>,
     },
     Assistant {
         text: String,
@@ -286,7 +293,10 @@ impl Transcript {
                                 text.push_str(part.trim_matches(['\r', '\n']));
                             }
                         }
-                        Part::Attachment(file) => attachments.push(attachment_label(&file)),
+                        Part::Attachment(file) => attachments.push(UserAttachment {
+                            label: attachment_label(&file),
+                            attachment: file,
+                        }),
                         _ => {}
                     }
                 }
@@ -523,6 +533,10 @@ pub struct ChatState {
     pub attaching: bool,
     pub attach_error: Option<String>,
     pub scroll_to_bottom: bool,
+    /// Per-burst expand/collapse overrides, keyed by the burst's first entry.
+    pub burst_overrides: HashMap<usize, bool>,
+    /// The transcript minimap's per-frame snapshot and pending scroll.
+    pub minimap: crate::celeste::timeline::MinimapState,
     pub new_thread_pending: bool,
     pub fork_pending: bool,
     pub deleting: bool,
@@ -533,13 +547,22 @@ pub struct ChatState {
     pub compact_text: String,
     pub dialog: Option<ChatDialog>,
     pub intents: Vec<ChatIntent>,
+    /// Physical pixel size and scale of the panel's top halo shader band.
+    pub halo_band_px: bevy::math::UVec2,
+    pub halo_scale: f32,
     /// Whether a restored panel's saved fields have been copied in yet.
     pub initialized: bool,
 }
 
 impl Default for ChatState {
     fn default() -> Self {
-        Self::new(ThreadId::FIRST, None, String::new())
+        // Required components give a restored panel a default runtime state;
+        // it isn't initialized until sync_restored copies the saved panel's
+        // thread, session and title into it.
+        Self {
+            initialized: false,
+            ..Self::new(ThreadId::FIRST, None, String::new())
+        }
     }
 }
 
@@ -573,6 +596,8 @@ impl ChatState {
             attaching: false,
             attach_error: None,
             scroll_to_bottom: false,
+            burst_overrides: HashMap::new(),
+            minimap: crate::celeste::timeline::MinimapState::default(),
             new_thread_pending: false,
             fork_pending: false,
             deleting: false,
@@ -583,6 +608,8 @@ impl ChatState {
             compact_text: String::new(),
             dialog: None,
             intents: Vec::new(),
+            halo_band_px: bevy::math::UVec2::new(640, 112),
+            halo_scale: 1.0,
             initialized: true,
         }
     }
@@ -664,6 +691,8 @@ impl ChatState {
         }
         self.options = snapshot.options.clone();
         self.transcript.reset(snapshot.history.clone());
+        self.burst_overrides.clear();
+        self.minimap.clear();
         self.pending = snapshot.pending.clone();
         self.retryable = self.pending.is_empty() && snapshot.turn.retryable();
         if let Some(checkpoint) = snapshot.checkpoint() {
@@ -1159,7 +1188,8 @@ mod tests {
         match &transcript.entries[0] {
             Entry::User { text, attachments } => {
                 assert_eq!(text, "look");
-                assert_eq!(attachments, &["shot.png · image/png".to_owned()]);
+                let labels: Vec<&str> = attachments.iter().map(|a| a.label.as_str()).collect();
+                assert_eq!(labels, &["shot.png · image/png"]);
             }
             _ => panic!("expected a user entry"),
         }
@@ -1392,6 +1422,18 @@ mod tests {
         assert_eq!(state.approvals.len(), 1);
         state.apply_server_event(ServerEvent::Settled(9));
         assert!(state.approvals.is_empty());
+    }
+
+    #[test]
+    fn default_state_waits_for_restored_panel_fields() {
+        let mut state = ChatState::default();
+        assert!(!state.initialized);
+        state.sync_from_panel(ThreadId(7), Some(3), "Restored".into());
+        assert!(state.initialized);
+        assert_eq!(state.thread_id, ThreadId(7));
+        assert_eq!(state.session_id, Some(3));
+        assert_eq!(state.title, "Restored");
+        assert!(ChatState::new(ThreadId(1), None, "New".into()).initialized);
     }
 
     #[test]

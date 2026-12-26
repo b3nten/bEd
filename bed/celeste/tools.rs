@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bedtime::ui::{BuiltinIcon, Control, Text, Tip as _, UiContext, egui, theme};
+use bedtime::ui::{
+    BuiltinIcon, Control, Text, Tip as _, UiContext, egui, markdown::MarkdownView, theme,
+};
 use celeste_core::{Attachment, Diff};
 
 use super::chat::{
@@ -18,6 +20,8 @@ const MAX_JSON_LINES: usize = 160;
 const MAX_TERMINAL_LINES: usize = 400;
 const MAX_FILE_HITS: usize = 200;
 const MAX_IMAGE_HEIGHT: f32 = 320.0;
+const MAX_EXPANDED_HEIGHT: f32 = 320.0;
+const MAX_COMMAND_HEIGHT: f32 = 120.0;
 
 /// Draw the expanded body of a tool row, choosing a renderer from the call's
 /// name, arguments and result.
@@ -70,7 +74,48 @@ fn mono_bold(ui: &egui::Ui) -> egui::FontId {
     bedtime::ui::fonts::monospace_bold(Control::font(ui))
 }
 
-fn code_frame(ui: &mut egui::Ui, context: &UiContext<'_>, add: impl FnOnce(&mut egui::Ui)) {
+#[derive(Clone, Copy, Debug)]
+enum CodeScroll {
+    Both,
+    Vertical,
+}
+
+/// Show a scroll area in a bounded slice of `ui`, so nested scroll areas inside
+/// the transcript's own vertical scroll area keep their full `max_height`
+/// instead of being clamped to the remaining viewport space.
+fn bounded_scroll_area<R>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    scroll: CodeScroll,
+    max_height: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let rect = egui::Rect::from_min_size(
+        ui.cursor().min,
+        egui::vec2(ui.available_width(), max_height),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        let area = match scroll {
+            CodeScroll::Both => egui::ScrollArea::both(),
+            CodeScroll::Vertical => egui::ScrollArea::vertical(),
+        };
+        area.id_salt(ui.id().with(salt))
+            .max_height(max_height)
+            .auto_shrink([false, true])
+            .show(ui, add)
+            .inner
+    })
+    .inner
+}
+
+fn code_frame(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    scroll: CodeScroll,
+    max_height: f32,
+    add: impl FnOnce(&mut egui::Ui),
+) {
     let palette = &context.theme.palette;
     egui::Frame::NONE
         .fill(theme::color(palette.surface))
@@ -79,8 +124,23 @@ fn code_frame(ui: &mut egui::Ui, context: &UiContext<'_>, add: impl FnOnce(&mut 
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            add(ui);
+            bounded_scroll_area(ui, ("celeste-code-frame", salt), scroll, max_height, add);
         });
+}
+
+fn scroll_markdown(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    index: usize,
+    view: &mut MarkdownView,
+) -> Option<String> {
+    bounded_scroll_area(
+        ui,
+        ("celeste-tool-markdown-scroll", index),
+        CodeScroll::Vertical,
+        MAX_EXPANDED_HEIGHT,
+        |ui| show_markdown(ui, context, view, context.theme),
+    )
 }
 
 fn selectable_job(ui: &mut egui::Ui, job: egui::text::LayoutJob) {
@@ -164,13 +224,14 @@ fn draw_arguments(
         serde_json::Value::Null => {}
         serde_json::Value::Object(map) if map.is_empty() => {}
         serde_json::Value::Array(items) if items.is_empty() => {}
-        other => draw_json(ui, context, other, colors),
+        other => draw_json(ui, context, "arguments", other, colors),
     }
 }
 
 fn draw_json(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
+    salt: &'static str,
     value: &serde_json::Value,
     colors: &TranscriptColors,
 ) {
@@ -180,48 +241,55 @@ fn draw_json(
     let lines: Vec<&str> = pretty.lines().collect();
     let shown = lines.len().min(MAX_JSON_LINES);
     let palette = &context.theme.palette;
-    let mono = mono_font(ui);
-    let mut job = egui::text::LayoutJob::default();
-    for (index, line) in lines[..shown].iter().enumerate() {
-        for (text, kind) in json_tokens(line) {
-            let color = match kind {
-                JsonKind::Key => theme::color(palette.syntax.property),
-                JsonKind::String => theme::color(palette.syntax.string),
-                JsonKind::Number => theme::color(palette.syntax.number),
-                JsonKind::Keyword => theme::color(palette.syntax.keyword),
-                JsonKind::Punct | JsonKind::Plain => colors.dim,
-            };
-            job.append(
-                &text,
-                0.0,
-                egui::TextFormat {
-                    font_id: mono.clone(),
-                    color,
-                    ..Default::default()
-                },
-            );
-        }
-        if index + 1 < shown || lines.len() > shown {
-            job.append(
-                "\n",
-                0.0,
-                egui::TextFormat {
-                    font_id: mono.clone(),
-                    color: colors.dim,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    job.wrap.max_width = ui.available_width();
-    job.wrap.break_anywhere = true;
     let more = lines.len().saturating_sub(shown);
-    code_frame(ui, context, |ui| {
-        selectable_job(ui, job);
-        if more > 0 {
-            ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
-        }
-    });
+    code_frame(
+        ui,
+        context,
+        ("json", salt),
+        CodeScroll::Both,
+        MAX_EXPANDED_HEIGHT,
+        |ui| {
+            let mono = mono_font(ui);
+            let mut job = egui::text::LayoutJob::default();
+            for (index, line) in lines[..shown].iter().enumerate() {
+                for (text, kind) in json_tokens(line) {
+                    let color = match kind {
+                        JsonKind::Key => theme::color(palette.syntax.property),
+                        JsonKind::String => theme::color(palette.syntax.string),
+                        JsonKind::Number => theme::color(palette.syntax.number),
+                        JsonKind::Keyword => theme::color(palette.syntax.keyword),
+                        JsonKind::Punct | JsonKind::Plain => colors.dim,
+                    };
+                    job.append(
+                        &text,
+                        0.0,
+                        egui::TextFormat {
+                            font_id: mono.clone(),
+                            color,
+                            ..Default::default()
+                        },
+                    );
+                }
+                if index + 1 < shown || lines.len() > shown {
+                    job.append(
+                        "\n",
+                        0.0,
+                        egui::TextFormat {
+                            font_id: mono.clone(),
+                            color: colors.dim,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            job.wrap.max_width = ui.available_width();
+            job.wrap.break_anywhere = true;
+            selectable_job(ui, job);
+            if more > 0 {
+                ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
+            }
+        },
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,28 +430,37 @@ fn command_line(
     command: &str,
     colors: &TranscriptColors,
 ) {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
-        "$ ",
-        0.0,
-        egui::TextFormat {
-            font_id: mono_bold(ui),
-            color: colors.dim,
-            ..Default::default()
+    code_frame(
+        ui,
+        context,
+        "command",
+        CodeScroll::Vertical,
+        MAX_COMMAND_HEIGHT,
+        |ui| {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                "$ ",
+                0.0,
+                egui::TextFormat {
+                    font_id: mono_bold(ui),
+                    color: colors.dim,
+                    ..Default::default()
+                },
+            );
+            job.append(
+                command,
+                0.0,
+                egui::TextFormat {
+                    font_id: mono_font(ui),
+                    color: colors.ink,
+                    ..Default::default()
+                },
+            );
+            job.wrap.max_width = ui.available_width();
+            job.wrap.break_anywhere = true;
+            selectable_job(ui, job);
         },
     );
-    job.append(
-        command,
-        0.0,
-        egui::TextFormat {
-            font_id: mono_font(ui),
-            color: colors.ink,
-            ..Default::default()
-        },
-    );
-    job.wrap.max_width = ui.available_width();
-    job.wrap.break_anywhere = true;
-    code_frame(ui, context, |ui| selectable_job(ui, job));
 }
 
 fn draw_bash(
@@ -457,14 +534,21 @@ fn terminal_block(
     }
     let shown = lines.len().min(MAX_TERMINAL_LINES);
     let default_fg = if failed { colors.rose } else { colors.ink };
-    let job = ansi_job(ui, &lines[..shown], &context.theme.palette, default_fg);
     let more = lines.len().saturating_sub(shown);
-    code_frame(ui, context, |ui| {
-        selectable_job(ui, job);
-        if more > 0 {
-            ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
-        }
-    });
+    code_frame(
+        ui,
+        context,
+        "terminal",
+        CodeScroll::Both,
+        MAX_EXPANDED_HEIGHT,
+        |ui| {
+            let job = ansi_job(ui, &lines[..shown], &context.theme.palette, default_fg);
+            selectable_job(ui, job);
+            if more > 0 {
+                ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
+            }
+        },
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -790,7 +874,7 @@ fn draw_read(
             .view
             .get_or_insert_with(|| transcript_markdown(&source));
         ui.push_id(("celeste-tool-md", index), |ui| {
-            let _ = show_markdown(ui, context, view, context.theme);
+            let _ = scroll_markdown(ui, context, index, view);
         });
         if let Some(note) = excerpt.note {
             ui.add(Text::caption(note).color(colors.dim).wrap());
@@ -859,7 +943,7 @@ enum CachedImage {
     Failed(String),
 }
 
-fn image_texture(
+pub(super) fn image_texture(
     ctx: &egui::Context,
     id: egui::Id,
     attachment: &Attachment,
@@ -1086,7 +1170,7 @@ fn draw_code_content(
         .view
         .get_or_insert_with(|| transcript_markdown(&source));
     ui.push_id(("celeste-tool-md", index), |ui| {
-        let _ = show_markdown(ui, context, view, context.theme);
+        let _ = scroll_markdown(ui, context, index, view);
     });
     if lines.len() > shown {
         ui.add(Text::caption(format!("… {} more lines", lines.len() - shown)).color(colors.dim));
@@ -1097,44 +1181,53 @@ fn draw_hunks(ui: &mut egui::Ui, context: &UiContext<'_>, text: &str, colors: &T
     if text.is_empty() {
         return;
     }
-    let mono = mono_font(ui);
-    let bold = mono_bold(ui);
     let lines: Vec<&str> = text.lines().collect();
-    let mut job = egui::text::LayoutJob::default();
-    for (index, line) in lines.iter().enumerate() {
-        let (font, color) = if line.starts_with("@@") {
-            (mono.clone(), colors.dim)
-        } else if line.starts_with('-') {
-            (bold.clone(), colors.rose)
-        } else if line.starts_with('+') {
-            (bold.clone(), colors.mint)
-        } else {
-            (mono.clone(), colors.ink)
-        };
-        job.append(
-            line,
-            0.0,
-            egui::TextFormat {
-                font_id: font,
-                color,
-                ..Default::default()
-            },
-        );
-        if index + 1 < lines.len() {
-            job.append(
-                "\n",
-                0.0,
-                egui::TextFormat {
-                    font_id: mono.clone(),
-                    color: colors.dim,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    job.wrap.max_width = ui.available_width();
-    job.wrap.break_anywhere = true;
-    code_frame(ui, context, |ui| selectable_job(ui, job));
+    code_frame(
+        ui,
+        context,
+        "hunks",
+        CodeScroll::Both,
+        MAX_EXPANDED_HEIGHT,
+        |ui| {
+            let mono = mono_font(ui);
+            let bold = mono_bold(ui);
+            let mut job = egui::text::LayoutJob::default();
+            for (index, line) in lines.iter().enumerate() {
+                let (font, color) = if line.starts_with("@@") {
+                    (mono.clone(), colors.dim)
+                } else if line.starts_with('-') {
+                    (bold.clone(), colors.rose)
+                } else if line.starts_with('+') {
+                    (bold.clone(), colors.mint)
+                } else {
+                    (mono.clone(), colors.ink)
+                };
+                job.append(
+                    line,
+                    0.0,
+                    egui::TextFormat {
+                        font_id: font,
+                        color,
+                        ..Default::default()
+                    },
+                );
+                if index + 1 < lines.len() {
+                    job.append(
+                        "\n",
+                        0.0,
+                        egui::TextFormat {
+                            font_id: mono.clone(),
+                            color: colors.dim,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            job.wrap.max_width = ui.available_width();
+            job.wrap.break_anywhere = true;
+            selectable_job(ui, job);
+        },
+    );
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1313,14 +1406,21 @@ fn draw_diff_card(
         });
     });
     let shown = lines.len().min(MAX_DIFF_LINES);
-    let job = diff_job(ui, &lines[..shown], colors);
     let more = lines.len().saturating_sub(shown);
-    code_frame(ui, context, |ui| {
-        selectable_job(ui, job);
-        if more > 0 {
-            ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
-        }
-    });
+    code_frame(
+        ui,
+        context,
+        "diff",
+        CodeScroll::Both,
+        MAX_EXPANDED_HEIGHT,
+        |ui| {
+            let job = diff_job(ui, &lines[..shown], colors);
+            selectable_job(ui, job);
+            if more > 0 {
+                ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
+            }
+        },
+    );
 }
 
 fn diff_job(ui: &egui::Ui, lines: &[DiffLine], colors: &TranscriptColors) -> egui::text::LayoutJob {
@@ -1530,33 +1630,41 @@ fn draw_file_hits(
     );
     let shown = count.min(MAX_FILE_HITS);
     let icon_side = Control::icon(ui);
-    for (hit_index, hit) in hits[..shown].iter().enumerate() {
-        let path = Path::new(&hit.path);
-        let label = match hit.line {
-            Some(line) => format!("{}:{line}", show_path(cwd, path)),
-            None => show_path(cwd, path),
-        };
-        let response = clickable_row(ui, (index, "hit", hit_index), |ui| {
-            {
-                let mut frame = context.frame(ui);
-                frame.icon(
-                    bedtime::file_explorer::file_icon(path),
-                    icon_side,
-                    colors.dim,
-                );
+    bounded_scroll_area(
+        ui,
+        ("celeste-tool-file-hits", index),
+        CodeScroll::Vertical,
+        MAX_EXPANDED_HEIGHT,
+        |ui| {
+            for (hit_index, hit) in hits[..shown].iter().enumerate() {
+                let path = Path::new(&hit.path);
+                let label = match hit.line {
+                    Some(line) => format!("{}:{line}", show_path(cwd, path)),
+                    None => show_path(cwd, path),
+                };
+                let response = clickable_row(ui, (index, "hit", hit_index), |ui| {
+                    {
+                        let mut frame = context.frame(ui);
+                        frame.icon(
+                            bedtime::file_explorer::file_icon(path),
+                            icon_side,
+                            colors.dim,
+                        );
+                    }
+                    ui.add(Text::new(label).color(colors.secondary).truncate());
+                });
+                if let Some(text) = &hit.text {
+                    (&response).tip(one_line(text).unwrap_or_default());
+                }
+                if response.clicked() {
+                    intents.push(ChatIntent::OpenFile {
+                        path: PathBuf::from(&hit.path),
+                        line: hit.line,
+                    });
+                }
             }
-            ui.add(Text::new(label).color(colors.secondary).truncate());
-        });
-        if let Some(text) = &hit.text {
-            (&response).tip(one_line(text).unwrap_or_default());
-        }
-        if response.clicked() {
-            intents.push(ChatIntent::OpenFile {
-                path: PathBuf::from(&hit.path),
-                line: hit.line,
-            });
-        }
-    }
+        },
+    );
     if count > shown {
         ui.add(Text::caption(format!("… {} more", count - shown)).color(colors.dim));
     }
@@ -1658,7 +1766,7 @@ fn draw_web_fetch(
     if !body.trim().is_empty() {
         let view = tool.view.get_or_insert_with(|| transcript_markdown(&body));
         ui.push_id(("celeste-tool-md", index), |ui| {
-            if let Some(link) = show_markdown(ui, context, view, context.theme) {
+            if let Some(link) = scroll_markdown(ui, context, index, view) {
                 intents.push(ChatIntent::OpenLink(link));
             }
         });
@@ -1756,7 +1864,7 @@ fn draw_skill(
         }
         let view = tool.view.get_or_insert_with(|| transcript_markdown(&body));
         ui.push_id(("celeste-tool-md", index), |ui| {
-            let _ = show_markdown(ui, context, view, context.theme);
+            let _ = scroll_markdown(ui, context, index, view);
         });
     } else {
         detail_text(ui, text.trim(), colors.ink);
@@ -1815,7 +1923,7 @@ fn draw_generic(
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(text)
         && (value.is_object() || value.is_array())
     {
-        draw_json(ui, context, &value, colors);
+        draw_json(ui, context, "result", &value, colors);
         return;
     }
     detail_text(ui, text, colors.ink);

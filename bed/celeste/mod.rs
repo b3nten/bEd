@@ -5,12 +5,15 @@
 //! intents applied in [`drive`] (before panels draw each frame). A Celeste
 //! worker thread owns the connection to the local server; [`drive`] drains its
 //! events into the panels and the shared catalog.
+mod ambient;
 mod attachments;
 pub mod chat;
 pub mod list;
 mod models;
+mod shader;
 mod state;
 mod status;
+mod timeline;
 mod tools;
 mod worker;
 
@@ -48,6 +51,7 @@ impl Plugin for CelestePlugin {
             .init_resource::<OpenChats>()
             .add_systems(OnWorkspaceClose, close)
             .add_systems(PreUpdate, drive.before(bedtime::ui::UiSystems::Draw));
+        shader::install(app);
     }
 }
 
@@ -104,6 +108,7 @@ fn drive(world: &mut World) {
     reconcile_open_chats(world);
     ensure_work(world);
     sync_titles(world);
+    shader::sync_halos(world);
     status::activity(world);
 }
 
@@ -116,10 +121,19 @@ fn sync_restored(world: &mut World) {
         .map(|(entity, panel)| (entity, panel.clone()))
         .collect();
     for (entity, saved) in panels {
-        if let Some(mut state) = world.get_mut::<ChatRuntime>(entity)
-            && !state.initialized
-        {
-            state.sync_from_panel(ThreadId(saved.thread_id), saved.session_id, saved.title);
+        let thread = ThreadId(saved.thread_id);
+        if let Some(mut state) = world.get_mut::<ChatRuntime>(entity) {
+            if !state.initialized {
+                state.sync_from_panel(thread, saved.session_id, saved.title);
+            }
+        } else {
+            // Required components normally supply ChatState; if a restored
+            // panel somehow lacks it, give it the saved thread's runtime state.
+            world.entity_mut(entity).insert(ChatRuntime::new(
+                thread,
+                saved.session_id,
+                saved.title,
+            ));
         }
     }
 }
@@ -873,5 +887,74 @@ fn update_thread_everywhere(world: &mut World, thread: &celeste_client::ThreadIn
         if state.session_id == Some(thread.session_id) {
             state.upsert_thread(thread.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_chat_panels_copy_their_saved_thread() {
+        let mut world = World::new();
+        let restored = world
+            .spawn(CelesteChatPanel {
+                thread_id: 42,
+                session_id: Some(7),
+                title: "Saved chat".into(),
+            })
+            .id();
+        let live = world
+            .spawn((
+                CelesteChatPanel {
+                    thread_id: 42,
+                    session_id: Some(7),
+                    title: "Saved chat".into(),
+                },
+                ChatRuntime::new(ThreadId(9), Some(8), "Live chat".into()),
+            ))
+            .id();
+
+        // A restored panel's required ChatState starts default and hasn't
+        // copied the saved panel's fields yet.
+        let state = world.get::<ChatRuntime>(restored).unwrap();
+        assert!(!state.initialized);
+        assert_eq!(state.thread_id, ThreadId::FIRST);
+        assert!(state.session_id.is_none());
+
+        sync_restored(&mut world);
+
+        let state = world.get::<ChatRuntime>(restored).unwrap();
+        assert!(state.initialized);
+        assert_eq!(state.thread_id, ThreadId(42));
+        assert_eq!(state.session_id, Some(7));
+        assert_eq!(state.title, "Saved chat");
+
+        // An already live panel is left alone.
+        let state = world.get::<ChatRuntime>(live).unwrap();
+        assert_eq!(state.thread_id, ThreadId(9));
+        assert_eq!(state.session_id, Some(8));
+        assert_eq!(state.title, "Live chat");
+    }
+
+    #[test]
+    fn a_restored_panel_without_chat_state_gets_its_saved_thread() {
+        let mut world = World::new();
+        let panel = world
+            .spawn(CelesteChatPanel {
+                thread_id: 5,
+                session_id: Some(3),
+                title: "Restored".into(),
+            })
+            .id();
+        world.entity_mut(panel).remove::<ChatRuntime>();
+
+        sync_restored(&mut world);
+
+        let state = world.get::<ChatRuntime>(panel).unwrap();
+        assert!(state.initialized);
+        assert_eq!(state.thread_id, ThreadId(5));
+        assert_eq!(state.session_id, Some(3));
+        assert_eq!(state.title, "Restored");
     }
 }

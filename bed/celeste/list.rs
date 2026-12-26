@@ -3,8 +3,8 @@
 //! renames or deletes one. There is no workspace switcher: the folder bEd has
 //! open is the workspace.
 use bedtime::ui::{
-    BuiltinIcon, Button, Card, ContextMenuExt as _, ListRow, MenuItem, Row, Space, Spinner, Text,
-    TextField, Tip as _, Tone, UiContext, ViewUi, draw, egui, theme,
+    BuiltinIcon, Button, Card, ContextMenuExt as _, Control, ListRow, MenuItem, MotionPolicy, Row,
+    Space, Spinner, Text, TextField, Theme, Tip as _, Tone, UiContext, ViewUi, draw, egui, theme,
 };
 use bedtime::workbench::persistence::ReflectPersist;
 use bedtime::workbench::{
@@ -84,6 +84,8 @@ pub struct CelesteListState {
     pub window_focused: bool,
     /// When sessions were last requested, for the quiet refresh while visible.
     pub last_refresh: Option<std::time::Instant>,
+    /// Quick title filter for the session list, shown once there are several.
+    pub filter: String,
 }
 
 /// A dialog the list panel is showing.
@@ -183,103 +185,181 @@ fn draw_list(
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 8)))
-                .show(ui, |ui| match &status {
-                    ServerStatus::Starting => {
-                        ui.add_space(Space::Lg.px(ui));
-                        Row::new().show(ui, |ui| {
-                            ui.add(Spinner::new());
-                            ui.add(Text::new("Starting the Celeste server…").muted());
-                        });
-                    }
-                    ServerStatus::Error(error) => {
-                        Card::new().tone(Tone::Warning).fill_width().show(ui, |ui| {
-                            ui.add(Text::new("Couldn't reach the Celeste server.").strong());
-                            ui.add(Text::caption(error).wrap());
-                            ui.add_space(Space::Xs.px(ui));
-                            if ui.add(Button::new("Retry")).clicked() {
-                                state.intents.push(ListIntent::RetryServer);
-                            }
-                        });
-                    }
-                    ServerStatus::Ready => {
-                        if let Some(error) = &state.error {
-                            Card::new().tone(Tone::Error).fill_width().show(ui, |ui| {
-                                ui.add(Text::new(error).wrap());
-                                ui.add_space(Space::Xs.px(ui));
-                                if ui.add(Button::new("Retry")).clicked() {
-                                    state.intents.push(ListIntent::Refresh);
-                                }
-                            });
-                            ui.add_space(Space::Sm.px(ui));
-                        }
-                        if !state.loaded && state.loading {
+                .show(ui, |ui| {
+                    draw_dialog(ui, panel, state);
+                    match &status {
+                        ServerStatus::Starting => {
+                            ui.add_space(Space::Lg.px(ui));
                             Row::new().show(ui, |ui| {
                                 ui.add(Spinner::new());
-                                ui.add(Text::new("Loading sessions…").muted());
+                                ui.add(Text::new("Starting the Celeste server…").muted());
                             });
-                        } else if state.sessions.is_empty() {
-                            ui.add_space(Space::Lg.px(ui));
-                            ui.add(Text::new("No sessions yet in this folder.").muted().wrap());
-                            ui.add(
-                                Text::caption("Choose New chat to start one.")
-                                    .muted()
-                                    .wrap(),
-                            );
-                        } else {
-                            let sessions = state.sessions.clone();
-                            egui::ScrollArea::vertical()
-                                .id_salt((panel, "celeste-sessions"))
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    for session in sessions {
-                                        let selected = saved.selected == Some(session.id);
-                                        let busy = chats.iter().any(|(chat, state)| {
-                                            chat.session_id == Some(session.id) && state.busy()
-                                        });
-                                        let row = ListRow::new(session.title.clone())
-                                            .selected(selected)
-                                            .busy(busy);
-                                        let response = ui.add(row);
-                                        if response.clicked() {
-                                            state
-                                                .intents
-                                                .push(ListIntent::Select(Some(session.id)));
-                                            state
-                                                .intents
-                                                .push(ListIntent::OpenSession(session.clone()));
-                                        }
-                                        response.context_menu_styled(|ui| {
-                                            if ui.add(MenuItem::new("Open")).clicked() {
-                                                state
-                                                    .intents
-                                                    .push(ListIntent::Select(Some(session.id)));
-                                                state
-                                                    .intents
-                                                    .push(ListIntent::OpenSession(session.clone()));
-                                            }
-                                            if ui.add(MenuItem::new("Rename…")).clicked() {
-                                                state.dialog = Some(ListDialog::Rename {
-                                                    id: session.id,
-                                                    text: session.title.clone(),
-                                                });
-                                            }
-                                            if ui.add(MenuItem::new("Delete…").danger()).clicked()
-                                            {
-                                                state.dialog = Some(ListDialog::Delete {
-                                                    id: session.id,
-                                                    title: session.title.clone(),
-                                                });
-                                            }
-                                        });
+                        }
+                        ServerStatus::Error(error) => {
+                            Card::new().tone(Tone::Warning).fill_width().show(ui, |ui| {
+                                ui.add(Text::new("Couldn't reach the Celeste server.").strong());
+                                ui.add(Text::caption(error).wrap());
+                                ui.add_space(Space::Xs.px(ui));
+                                if ui.add(Button::new("Retry")).clicked() {
+                                    state.intents.push(ListIntent::RetryServer);
+                                }
+                            });
+                        }
+                        ServerStatus::Ready => {
+                            if let Some(error) = &state.error {
+                                Card::new().tone(Tone::Error).fill_width().show(ui, |ui| {
+                                    ui.add(Text::new(error).wrap());
+                                    ui.add_space(Space::Xs.px(ui));
+                                    if ui.add(Button::new("Retry")).clicked() {
+                                        state.intents.push(ListIntent::Refresh);
                                     }
                                 });
+                                ui.add_space(Space::Sm.px(ui));
+                            }
+                            if !state.loaded && state.loading {
+                                Row::new().show(ui, |ui| {
+                                    ui.add(Spinner::new());
+                                    ui.add(Text::new("Loading sessions…").muted());
+                                });
+                            } else if state.sessions.is_empty() && state.filter.is_empty() {
+                                ui.add_space(Space::Lg.px(ui));
+                                ui.add(Text::new("No sessions yet in this folder.").muted().wrap());
+                                ui.add(
+                                    Text::caption("Choose New chat to start one.")
+                                        .muted()
+                                        .wrap(),
+                                );
+                            } else {
+                                if state.sessions.len() >= 5 || !state.filter.is_empty() {
+                                    ui.add(
+                                        TextField::new(&mut state.filter)
+                                            .id(egui::Id::new((panel, "celeste-list-filter")))
+                                            .hint("Filter sessions…")
+                                            .label("Filter sessions")
+                                            .clearable()
+                                            .fill_width(),
+                                    );
+                                    ui.add_space(Space::Sm.px(ui));
+                                }
+                                let query = state.filter.trim().to_lowercase();
+                                let sessions: Vec<SessionInfo> = state
+                                    .sessions
+                                    .iter()
+                                    .filter(|session| {
+                                        query.is_empty()
+                                            || session.title.to_lowercase().contains(&query)
+                                    })
+                                    .cloned()
+                                    .collect();
+                                if sessions.is_empty() {
+                                    ui.add(Text::caption("No matching sessions.").muted());
+                                } else {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt((panel, "celeste-sessions"))
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                            for session in sessions {
+                                                let selected = saved.selected == Some(session.id);
+                                                let mut needs_approval = false;
+                                                let mut busy = false;
+                                                let mut running_workers = 0usize;
+                                                for (chat, chat_state) in chats.iter() {
+                                                    if chat.session_id == Some(session.id) {
+                                                        needs_approval |=
+                                                            !chat_state.approvals.is_empty();
+                                                        busy |= chat_state.busy();
+                                                        running_workers +=
+                                                            chat_state.running_subagents;
+                                                    }
+                                                }
+                                                let mut row = ListRow::new(session.title.clone())
+                                                    .selected(selected)
+                                                    .busy(busy && !needs_approval);
+                                                if needs_approval {
+                                                    row = row.trailing("approval");
+                                                } else if running_workers > 0 {
+                                                    row =
+                                                        row.trailing(format!("{running_workers}w"));
+                                                }
+                                                let response = ui.add(row);
+                                                if needs_approval {
+                                                    paint_approval_dot(ui, response.rect);
+                                                }
+                                                if response.clicked() {
+                                                    state
+                                                        .intents
+                                                        .push(ListIntent::Select(Some(session.id)));
+                                                    state.intents.push(ListIntent::OpenSession(
+                                                        session.clone(),
+                                                    ));
+                                                }
+                                                response.context_menu_styled(|ui| {
+                                                    if ui.add(MenuItem::new("Open")).clicked() {
+                                                        state.intents.push(ListIntent::Select(
+                                                            Some(session.id),
+                                                        ));
+                                                        state.intents.push(
+                                                            ListIntent::OpenSession(
+                                                                session.clone(),
+                                                            ),
+                                                        );
+                                                    }
+                                                    if ui.add(MenuItem::new("Rename…")).clicked()
+                                                    {
+                                                        state.dialog = Some(ListDialog::Rename {
+                                                            id: session.id,
+                                                            text: session.title.clone(),
+                                                        });
+                                                    }
+                                                    if ui
+                                                        .add(MenuItem::new("Delete…").danger())
+                                                        .clicked()
+                                                    {
+                                                        state.dialog = Some(ListDialog::Delete {
+                                                            id: session.id,
+                                                            title: session.title.clone(),
+                                                        });
+                                                    }
+                                                });
+                                            }
+                                        });
+                                }
+                            }
                         }
                     }
                 });
-
-            draw_dialog(ui, panel, state);
         });
+}
+
+/// A small warm pulsing amber dot at a row's leading edge, for a session
+/// waiting on approval. It asks for a repaint only while it's drawn, so the
+/// pulse runs at about 30fps for as long as a session needs approval.
+fn paint_approval_dot(ui: &egui::Ui, rect: egui::Rect) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let surface = Theme::of(ui);
+    let palette = &surface.palette;
+    let motion = MotionPolicy::of(ui);
+    let (pulse, radius_scale) = if motion.enabled {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
+        let time = ui.input(|input| input.time) as f32;
+        let wave = (time * std::f32::consts::TAU / 1.4).sin() * 0.5 + 0.5;
+        (wave, 0.85 + 0.25 * wave)
+    } else {
+        (1.0, 1.0)
+    };
+    let ink = if motion.enabled {
+        theme::color(palette.warning).gamma_multiply(0.4 + 0.6 * pulse)
+    } else {
+        theme::color(palette.warning)
+    };
+    let padding = Control::padding(ui).x;
+    let radius = (Control::font(ui) * 0.22).max(2.0) * radius_scale;
+    let center = egui::pos2(rect.left() + padding * 0.5, rect.center().y);
+    ui.painter().circle_filled(center, radius, ink);
 }
 
 /// Do what the list panels' drawing and actions asked for.
@@ -429,72 +509,66 @@ fn draw_dialog(ui: &mut egui::Ui, panel: Entity, state: &mut CelesteListState) {
     let Some(dialog) = state.dialog.as_mut() else {
         return;
     };
-    let ctx = ui.ctx().clone();
-    let frame = theme::dialog_frame(&ctx.global_style());
     let mut action: Option<ListIntent> = None;
-    let mut close = false;
-    let response = egui::Modal::new(egui::Id::new((panel, "celeste-list-dialog")))
-        .frame(frame)
-        .show(&ctx, |ui| {
-            ui.set_width(420.0);
-            match dialog {
-                ListDialog::Rename { id, text } => {
-                    ui.add(Text::heading("Rename session"));
-                    ui.add_space(Space::Xs.px(ui));
-                    let field = ui.add(
-                        TextField::new(text)
-                            .hint("Session title")
-                            .label("Session title")
-                            .fill_width(),
-                    );
-                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    ui.add_space(Space::Sm.px(ui));
-                    let mut rename = enter;
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(Button::new("Rename").primary()).clicked() {
-                            rename = true;
-                        }
-                        if ui.add(Button::new("Cancel")).clicked() {
-                            close = true;
-                        }
-                    });
-                    if rename {
-                        let title = text.trim().to_owned();
-                        if title.is_empty() || title.contains(char::is_control) {
-                            state.notice =
-                                Some(Notice::Error("Enter a non-empty, single-line title".into()));
-                            close = false;
-                        } else {
-                            action = Some(ListIntent::Rename { id: *id, title });
-                        }
+    let mut close = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    match dialog {
+        ListDialog::Rename { id, text } => {
+            Card::new().fill_width().show(ui, |ui| {
+                ui.add(Text::new("Rename session").strong());
+                ui.add_space(Space::Xs.px(ui));
+                let field = ui.add(
+                    TextField::new(text)
+                        .id(egui::Id::new((panel, "celeste-list-rename")))
+                        .hint("Session title")
+                        .label("Session title")
+                        .fill_width(),
+                );
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.add_space(Space::Sm.px(ui));
+                let mut rename = enter;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(Button::new("Rename").primary()).clicked() {
+                        rename = true;
+                    }
+                    if ui.add(Button::new("Cancel").ghost()).clicked() {
+                        close = true;
+                    }
+                });
+                if rename {
+                    let title = text.trim().to_owned();
+                    if title.is_empty() || title.contains(char::is_control) {
+                        state.notice =
+                            Some(Notice::Error("Enter a non-empty, single-line title".into()));
+                        close = false;
+                    } else {
+                        action = Some(ListIntent::Rename { id: *id, title });
                     }
                 }
-                ListDialog::Delete { id, title } => {
-                    ui.add(Text::heading("Delete session?"));
-                    ui.add_space(Space::Xs.px(ui));
-                    ui.add(Text::new(format!("#{id} · {title}")).strong());
-                    ui.add(
-                        Text::new(
-                            "Deletes the session and all of its threads. This cannot be undone.",
-                        )
+            });
+        }
+        ListDialog::Delete { id, title } => {
+            Card::new().tone(Tone::Error).fill_width().show(ui, |ui| {
+                ui.add(Text::new("Delete session?").strong());
+                ui.add_space(Space::Xs.px(ui));
+                ui.add(Text::new(format!("#{id} · {title}")).strong());
+                ui.add(
+                    Text::new("Deletes the session and all of its threads. This cannot be undone.")
                         .tone(Tone::Error)
                         .wrap(),
-                    );
-                    ui.add_space(Space::Sm.px(ui));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(Button::new("Delete").danger()).clicked() {
-                            action = Some(ListIntent::Delete { id: *id });
-                        }
-                        if ui.add(Button::new("Cancel")).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-            }
-        });
-    if response.should_close() {
-        close = true;
+                );
+                ui.add_space(Space::Sm.px(ui));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(Button::new("Delete").danger()).clicked() {
+                        action = Some(ListIntent::Delete { id: *id });
+                    }
+                    if ui.add(Button::new("Cancel").ghost()).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        }
     }
+    ui.add_space(Space::Sm.px(ui));
     if let Some(action) = action {
         state.intents.push(action);
         state.dialog = None;
