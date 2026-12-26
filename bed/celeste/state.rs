@@ -761,7 +761,6 @@ impl ChatState {
             }
             ServerEvent::Item(item) => {
                 self.transcript.apply_item(item);
-                self.scroll_to_bottom = true;
                 return;
             }
             ServerEvent::SessionUpdated(session) => {
@@ -847,7 +846,6 @@ impl ChatState {
                 self.compacting = false;
                 self.retryable = false;
                 self.transcript.clear_stream();
-                self.scroll_to_bottom = true;
             }
             EventKind::SubagentActivity {
                 running,
@@ -907,7 +905,6 @@ impl ChatState {
             },
             EventKind::Committed { content } => {
                 self.transcript.commit(content);
-                self.scroll_to_bottom = true;
             }
             EventKind::ToolFinished(result) => self.transcript.finish_tool(result),
             EventKind::Configured {

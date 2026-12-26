@@ -30,7 +30,6 @@ use bedtime::workbench::{
 };
 use bevy::prelude::*;
 use celeste_client::{Approval, CancelScope, ThreadId};
-use celeste_core::Reasoning;
 
 /// One chat thread, in a panel of its own.
 ///
@@ -190,7 +189,7 @@ fn draw_chat(
     }
 
     let scale = ui.ctx().pixels_per_point();
-    let band_h = shader::HALO_BAND_HEIGHT.min(panel_rect.height().max(32.0));
+    let band_h = (panel_rect.height() * shader::HALO_HEIGHT_FRACTION).max(32.0);
     state.halo_band_px = UVec2::new(
         (panel_rect.width() * scale).ceil().max(64.0) as u32,
         (band_h * scale).ceil().max(32.0) as u32,
@@ -233,7 +232,7 @@ fn draw_chat(
 
     {
         let mut frame = context.frame(ui);
-        draw_bar(&mut frame, panel, state, saved, catalog, panel_rect);
+        draw_bar(&mut frame, panel, state, saved, panel_rect);
     }
 
     draw_picker(ui, &context, panel, state, catalog, catalog_version);
@@ -246,7 +245,6 @@ fn draw_bar(
     panel: Entity,
     state: &mut ChatState,
     saved: &CelesteChatPanel,
-    catalog: Option<&crate::celeste::worker::Catalog>,
     rect: egui::Rect,
 ) {
     let title = if state.title.trim().is_empty() {
@@ -266,7 +264,7 @@ fn draw_bar(
     .show(frame, |f| {
         f.ui.spacing_mut().item_spacing.x = 8.0;
 
-        // Model: an icon opening the models, each opening its reasoning levels.
+        // Model: opens the searchable model picker directly.
         let current_model =
             (!state.options.provider.is_empty()).then(|| state.options.main_model());
         let model_tip = match &current_model {
@@ -281,21 +279,11 @@ fn draw_bar(
         let model_button =
             f.ui.add(Button::icon_only(BuiltinIcon::Bot, "Model").ghost());
         (&model_button).tip(model_tip);
-        egui::Popup::menu(&model_button)
-            .style(theme::menu_style)
-            .gap(Space::Xs.px(f.ui))
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-            .show(|ui| {
-                draw_model_menu(
-                    ui,
-                    false,
-                    current_model.as_ref(),
-                    catalog,
-                    &mut state.intents,
-                );
-            });
+        if model_button.clicked() {
+            state.intents.push(ChatIntent::OpenModelPicker);
+        }
 
-        // Worker: the same, with None to turn delegation off.
+        // Worker: opens the searchable worker picker directly.
         let current_worker = state.options.worker.clone();
         let worker_tip = match &current_worker {
             Some(config) => format!(
@@ -312,19 +300,9 @@ fn draw_bar(
                 .selected(current_worker.is_some()),
         );
         (&worker_button).tip(worker_tip);
-        egui::Popup::menu(&worker_button)
-            .style(theme::menu_style)
-            .gap(Space::Xs.px(f.ui))
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-            .show(|ui| {
-                draw_model_menu(
-                    ui,
-                    true,
-                    current_worker.as_ref(),
-                    catalog,
-                    &mut state.intents,
-                );
-            });
+        if worker_button.clicked() {
+            state.intents.push(ChatIntent::OpenWorkerPicker);
+        }
 
         // Workers, while there are any.
         if state.running_subagents > 0 || !state.instances.is_empty() {
@@ -343,37 +321,6 @@ fn draw_bar(
             (&workers).tip("Toggle workers panel");
             if workers.clicked() {
                 state.workers_open = !state.workers_open;
-            }
-        }
-
-        let usage = state.context_label();
-        let context_fill =
-            ambient::context_ratio(&state.transcript.context, state.options.context_window);
-        if (!usage.is_empty() || context_fill.is_some()) && rect.width() >= 200.0 {
-            let ctx = f.context().clone();
-            let ring_resp = ambient::paint_context_ring(f.ui, 14.0, context_fill, &ctx);
-            let click =
-                f.ui.interact(
-                    ring_resp.rect.expand(3.0),
-                    egui::Id::new((panel, "celeste-context-ring")),
-                    egui::Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let tip = match (usage.is_empty(), context_fill) {
-                (false, Some(r)) => {
-                    format!(
-                        "Context: {usage} ({:.0}% full) · click to compact",
-                        r * 100.0
-                    )
-                }
-                (false, None) => format!("Context: {usage} · click to compact"),
-                (true, Some(r)) => format!("Context: {:.0}% full · click to compact", r * 100.0),
-                (true, None) => "Compact context".to_owned(),
-            };
-            (&click).tip(tip);
-            if click.clicked() {
-                state.compact_text.clear();
-                state.compact_open = !state.compact_open;
             }
         }
 
@@ -420,6 +367,38 @@ fn draw_bar(
                     state.dialog = Some(ChatDialog::DeleteThread);
                 }
             });
+
+        // Context halo ring sits at the end of the floating toolbar.
+        let usage = state.context_label();
+        let context_fill =
+            ambient::context_ratio(&state.transcript.context, state.options.context_window);
+        if (!usage.is_empty() || context_fill.is_some()) && rect.width() >= 200.0 {
+            let ctx = f.context().clone();
+            let ring_resp = ambient::paint_context_ring(f.ui, 14.0, context_fill, &ctx);
+            let click =
+                f.ui.interact(
+                    ring_resp.rect.expand(3.0),
+                    egui::Id::new((panel, "celeste-context-ring")),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let tip = match (usage.is_empty(), context_fill) {
+                (false, Some(r)) => {
+                    format!(
+                        "Context: {usage} ({:.0}% full) · click to compact",
+                        r * 100.0
+                    )
+                }
+                (false, None) => format!("Context: {usage} · click to compact"),
+                (true, Some(r)) => format!("Context: {:.0}% full · click to compact", r * 100.0),
+                (true, None) => "Compact context".to_owned(),
+            };
+            (&click).tip(tip);
+            if click.clicked() {
+                state.compact_text.clear();
+                state.compact_open = !state.compact_open;
+            }
+        }
     });
 }
 
@@ -485,95 +464,6 @@ fn draw_thread_menu(ui: &mut egui::Ui, state: &mut ChatState, title: &str) {
 }
 
 /// Models (or worker models) as submenus of their reasoning levels.
-fn draw_model_menu(
-    ui: &mut egui::Ui,
-    worker: bool,
-    current: Option<&celeste_client::ModelConfig>,
-    catalog: Option<&crate::celeste::worker::Catalog>,
-    intents: &mut Vec<ChatIntent>,
-) {
-    ui.set_min_width(240.0);
-    if worker {
-        if ui
-            .add(MenuItem::new("None").checked(current.is_none()))
-            .clicked()
-        {
-            intents.push(ChatIntent::SetWorker(None));
-        }
-        ui.separator();
-    }
-    let Some(catalog) = catalog else {
-        ui.add(Text::caption("Loading models…").muted());
-        return;
-    };
-    let entries = models::entries(
-        worker,
-        current,
-        &catalog.providers,
-        &catalog.preferences.favourites,
-    );
-    if entries.is_empty() {
-        ui.add(Text::caption("No models configured.").muted());
-        ui.add(
-            Text::caption("Add a provider in a terminal with `celeste provider add <id>`.").muted(),
-        );
-    } else {
-        egui::ScrollArea::vertical()
-            .id_salt(if worker {
-                "celeste-worker-models"
-            } else {
-                "celeste-model-menu"
-            })
-            .max_height(340.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for entry in entries {
-                    let mut label = String::new();
-                    if entry.favourite {
-                        label.push_str("★ ");
-                    }
-                    label.push_str(short_name(&entry.config.model));
-                    label.push_str(" · ");
-                    label.push_str(&entry.config.provider);
-                    if entry.current {
-                        label.push_str(" · current");
-                    }
-                    let levels = entry.levels;
-                    let config = entry.config;
-                    let is_current = entry.current;
-                    Submenu::new(label).show(ui, |ui| {
-                        for level in levels {
-                            let chosen = is_current && config.reasoning == level;
-                            let text = match level {
-                                None => "Default".to_owned(),
-                                Some(Reasoning::Budget(tokens)) => format!("{tokens} tokens"),
-                                Some(other) => other.to_string(),
-                            };
-                            if ui.add(MenuItem::new(text).checked(chosen)).clicked() {
-                                let mut chosen = config.clone();
-                                chosen.reasoning = level;
-                                if worker {
-                                    intents.push(ChatIntent::SetWorker(Some(chosen)));
-                                } else {
-                                    intents.push(ChatIntent::ApplyModel(chosen));
-                                }
-                                egui::Popup::close_all(ui.ctx());
-                            }
-                        }
-                    });
-                }
-            });
-    }
-    ui.separator();
-    if ui.add(MenuItem::new("Search models…")).clicked() {
-        intents.push(if worker {
-            ChatIntent::OpenWorkerPicker
-        } else {
-            ChatIntent::OpenModelPicker
-        });
-    }
-}
-
 fn draw_composer(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
@@ -586,25 +476,6 @@ fn draw_composer(
     draw_approval_tray(ui, panel, state);
     draw_compact_tray(ui, panel, state);
     draw_dialog_tray(ui, panel, state);
-
-    if let Some(notice) = &state.notice {
-        let mut dismiss = false;
-        Row::new().gap(Space::Xs).show(ui, |ui| {
-            let tone = match notice {
-                Notice::Error(_) => Tone::Error,
-                Notice::Note(_) => Tone::Accent,
-            };
-            ui.add(Text::caption(notice.text()).tone(tone).wrap());
-            let close = ui.add(Button::icon_only(BuiltinIcon::Close, "Dismiss").ghost());
-            if close.clicked() {
-                dismiss = true;
-            }
-        });
-        if dismiss {
-            state.notice = None;
-        }
-        ui.add_space(Space::Xs.px(ui));
-    }
 
     if !state.pending.is_empty() {
         let pending_items = state.pending.clone();
@@ -635,21 +506,6 @@ fn draw_composer(
                 });
             }
         });
-        ui.add_space(Space::Xs.px(ui));
-    }
-
-    if let Some(error) = &state.attachment_error {
-        let mut dismiss = false;
-        Row::new().gap(Space::Xs).show(ui, |ui| {
-            ui.add(Text::caption(error).tone(Tone::Warning).wrap());
-            let close = ui.add(Button::icon_only(BuiltinIcon::Close, "Dismiss").ghost());
-            if close.clicked() {
-                dismiss = true;
-            }
-        });
-        if dismiss {
-            state.attachment_error = None;
-        }
         ui.add_space(Space::Xs.px(ui));
     }
 
@@ -1009,12 +865,14 @@ fn draw_transcript(
                             ui.add_space(gap);
                         }
                     }
-                    draw_celeste_header(ui, context);
                     let mut view = transcript_markdown(&streaming);
-                    ui.push_id((panel, "celeste-streaming"), |ui| {
-                        if let Some(link) = show_markdown(ui, context, &mut view, context.theme) {
-                            intents.push(ChatIntent::OpenLink(link));
-                        }
+                    draw_celeste_block(ui, context, |ui| {
+                        ui.push_id((panel, "celeste-streaming"), |ui| {
+                            if let Some(link) = show_markdown(ui, context, &mut view, context.theme)
+                            {
+                                intents.push(ChatIntent::OpenLink(link));
+                            }
+                        });
                     });
                 }
                 if scroll_to_bottom && pending_scroll.is_none() {
@@ -1055,24 +913,20 @@ fn draw_entry(
         Entry::User { text, attachments } => {
             let palette = &context.theme.palette;
             let fill = theme::color(palette.surface).gamma_multiply(0.72);
-            let rail_color = theme::color(palette.accent).gamma_multiply(0.85);
-            let frame = egui::Frame::NONE
-                .fill(fill)
-                .corner_radius(context.metrics.rounding)
-                .inner_margin(egui::Margin {
-                    left: 14,
-                    right: 12,
-                    top: 7,
-                    bottom: 8,
-                })
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+            let rail = theme::color(palette.accent).gamma_multiply(0.85);
+            draw_message_block(ui, context, fill, rail, |ui| {
+                ui.add(
+                    Text::caption("You")
+                        .color(theme::color(palette.accent))
+                        .strong(),
+                );
+                if !text.is_empty() {
+                    ui.add_space(4.0);
+                    ui.add(Text::new(text.as_str()).wrap().selectable());
+                }
+                if !attachments.is_empty() {
+                    ui.add_space(6.0);
                     Row::new().wrap().gap(Space::Xs).show(ui, |ui| {
-                        ui.add(
-                            Text::caption("You")
-                                .color(theme::color(palette.accent))
-                                .strong(),
-                        );
                         for (att_idx, item) in attachments.iter().enumerate() {
                             let short = item.label.split(" · ").next().unwrap_or(&item.label);
                             let tex_id = egui::Id::new(("celeste-user-thumb", index, att_idx));
@@ -1094,25 +948,17 @@ fn draw_entry(
                             );
                         }
                     });
-                    if !text.is_empty() {
-                        ui.add_space(4.0);
-                        ui.add(Text::new(text.as_str()).wrap().selectable());
-                    }
-                });
-            let rect = frame.response.rect;
-            let rail = egui::Rect::from_min_max(
-                egui::pos2(rect.left() + 1.0, rect.top() + 5.0),
-                egui::pos2(rect.left() + 3.5, rect.bottom() - 5.0),
-            );
-            ui.painter().rect_filled(rail, 1.25, rail_color);
+                }
+            });
         }
         Entry::Assistant { text, view } => {
-            draw_celeste_header(ui, context);
             let view = view.get_or_insert_with(|| transcript_markdown(text));
-            ui.push_id(("celeste-md", index), |ui| {
-                if let Some(link) = show_markdown(ui, context, view, context.theme) {
-                    intents.push(ChatIntent::OpenLink(link));
-                }
+            draw_celeste_block(ui, context, |ui| {
+                ui.push_id(("celeste-md", index), |ui| {
+                    if let Some(link) = show_markdown(ui, context, view, context.theme) {
+                        intents.push(ChatIntent::OpenLink(link));
+                    }
+                });
             });
         }
         Entry::Subagent(report) => draw_worker_report(ui, context, index, report, intents),
@@ -1305,15 +1151,51 @@ fn segment_gap(prev: SegmentSpacingKind, next: SegmentSpacingKind) -> f32 {
     }
 }
 
-/// Editorial "✦ Celeste" speaker header above assistant replies.
-fn draw_celeste_header(ui: &mut egui::Ui, context: &UiContext<'_>) {
+/// Shared editorial message block used by both `You` and `Celeste` messages so
+/// they align cleanly to the same column while differentiating by rail & tint.
+fn draw_message_block(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    fill: egui::Color32,
+    rail_color: egui::Color32,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    let frame = egui::Frame::NONE
+        .fill(fill)
+        .corner_radius(context.metrics.rounding)
+        .inner_margin(egui::Margin {
+            left: 14,
+            right: 12,
+            top: 7,
+            bottom: 8,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+    let rect = frame.response.rect;
+    let rail = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 1.0, rect.top() + 5.0),
+        egui::pos2(rect.left() + 3.5, rect.bottom() - 5.0),
+    );
+    ui.painter().rect_filled(rail, 1.25, rail_color);
+}
+
+/// Editorial "✦ Celeste" message container matching `You` messages with a
+/// softer angelcore lavender rail and subtle surface tint.
+fn draw_celeste_block(ui: &mut egui::Ui, context: &UiContext<'_>, add: impl FnOnce(&mut egui::Ui)) {
     let colors = TranscriptColors::new(context);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        ui.add(Text::caption("✦").color(colors.lavender));
-        ui.add(Text::caption("Celeste").color(colors.lavender).strong());
+    let fill = theme::color(context.theme.palette.surface).gamma_multiply(0.36);
+    let rail = colors.lavender.gamma_multiply(0.80);
+    draw_message_block(ui, context, fill, rail, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.add(Text::caption("✦").color(colors.lavender));
+            ui.add(Text::caption("Celeste").color(colors.lavender).strong());
+        });
+        ui.add_space(4.0);
+        add(ui);
     });
-    ui.add_space(2.0);
 }
 
 /// Small 16x16 rounded inline thumbnail preview inside an attachment chip.
@@ -2512,10 +2394,26 @@ pub(crate) fn apply_intents(world: &mut World) {
         .iter(world)
         .collect();
     for panel in panels {
-        let intents = world
+        let (intents, pending_notice, pending_att_err) = world
             .get_mut::<ChatState>(panel)
-            .map(|mut state| std::mem::take(&mut state.intents))
+            .map(|mut state| {
+                (
+                    std::mem::take(&mut state.intents),
+                    state.notice.take(),
+                    state.attachment_error.take(),
+                )
+            })
             .unwrap_or_default();
+        if let Some(notice) = pending_notice {
+            let toast = match notice {
+                Notice::Error(text) => Notification::error(text),
+                Notice::Note(text) => Notification::info(text),
+            };
+            world.bedtime_mut().notify(toast);
+        }
+        if let Some(error) = pending_att_err {
+            world.bedtime_mut().notify(Notification::warning(error));
+        }
         if intents.is_empty() {
             continue;
         }

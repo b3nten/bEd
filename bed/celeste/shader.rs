@@ -29,9 +29,9 @@ use crate::celeste::chat::CelesteChatPanel;
 use crate::celeste::state::ChatState;
 
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
-pub const HALO_BAND_HEIGHT: f32 = 340.0;
+pub const HALO_HEIGHT_FRACTION: f32 = 0.50;
 const DEFAULT_WIDTH: u32 = 640;
-const DEFAULT_HEIGHT: u32 = 340;
+const DEFAULT_HEIGHT: u32 = 320;
 
 /// Shared compiled handle for `halo.wgsl`.
 #[derive(Resource, Clone)]
@@ -208,7 +208,7 @@ pub(crate) fn sync_halos(world: &mut World) {
 
         let clamped = UVec2::new(
             desired_size.x.clamp(64, 1920),
-            desired_size.y.clamp(32, 768),
+            desired_size.y.clamp(32, 1280),
         );
         let needs_resize = active && target.size != clamped;
         if needs_resize {
@@ -248,12 +248,12 @@ pub(crate) fn sync_halos(world: &mut World) {
     }
 }
 
-/// Paint the offscreen WGSL halo texture across the top band of a chat panel.
+/// Paint the offscreen WGSL halo texture across the top half of a chat panel.
 pub(crate) fn paint_halo_texture(ui: &egui::Ui, panel_rect: egui::Rect, target: &HaloTarget) {
     if target.intensity <= 0.002 || !panel_rect.is_positive() {
         return;
     }
-    let band_height = HALO_BAND_HEIGHT.min(panel_rect.height());
+    let band_height = (panel_rect.height() * HALO_HEIGHT_FRACTION).max(32.0);
     let band_rect = egui::Rect::from_min_max(
         panel_rect.min,
         egui::pos2(panel_rect.right(), panel_rect.top() + band_height),
