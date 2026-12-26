@@ -532,6 +532,10 @@ pub struct ChatState {
     pub attaching: bool,
     pub attach_error: Option<String>,
     pub scroll_to_bottom: bool,
+    /// True when the user has scrolled meaningfully away from the bottom.
+    pub scrolled_up: bool,
+    /// Selected index in the inline `/` slash-command popup.
+    pub slash_selected: usize,
     /// Per-burst expand/collapse overrides, keyed by the burst's first entry.
     pub burst_overrides: HashMap<usize, bool>,
     /// The transcript minimap's per-frame snapshot and pending scroll.
@@ -595,6 +599,8 @@ impl ChatState {
             attaching: false,
             attach_error: None,
             scroll_to_bottom: false,
+            scrolled_up: false,
+            slash_selected: 0,
             burst_overrides: HashMap::new(),
             minimap: crate::celeste::timeline::MinimapState::default(),
             new_thread_pending: false,
@@ -1019,6 +1025,7 @@ pub enum ChatIntent {
     },
     PasteClipboardImage,
     AttachPaths(Vec<std::path::PathBuf>),
+    CopyText(String),
 }
 
 fn attachment_label(file: &Attachment) -> String {

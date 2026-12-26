@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::celeste::ambient;
 use crate::celeste::attachments::{self, PendingAttachment};
+use crate::celeste::commands::{self, SlashCommand};
 use crate::celeste::list::CelestePanel;
 use crate::celeste::models::{
     self, ModelPicker, PickerOutcome, PickerView, reasoning_label, short_name,
@@ -526,6 +527,45 @@ fn draw_composer(
         state.intents.push(ChatIntent::PasteClipboardImage);
     }
 
+    let slash_query = (!picker_open)
+        .then(|| commands::active_query(&state.input).map(str::to_owned))
+        .flatten();
+    let slash_matches = slash_query
+        .as_deref()
+        .map(commands::filter)
+        .unwrap_or_default();
+    let slash_open = !slash_matches.is_empty();
+    let mut run_slash: Option<(SlashCommand, String)> = None;
+
+    if slash_open && has_focus {
+        ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                state.slash_selected = (state.slash_selected + 1) % slash_matches.len();
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                state.slash_selected = if state.slash_selected == 0 {
+                    slash_matches.len() - 1
+                } else {
+                    state.slash_selected - 1
+                };
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                state.input.clear();
+                state.slash_selected = 0;
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                let idx = state.slash_selected.min(slash_matches.len() - 1);
+                run_slash = Some((slash_matches[idx].command, String::new()));
+            }
+        });
+    }
+
+    if let Some(query) = slash_query.as_deref()
+        && slash_open
+    {
+        if let Some(cmd) = commands::draw_slash_menu(ui, panel, query, &mut state.slash_selected) {
+            run_slash = Some((cmd, String::new()));
+        }
+        ui.add_space(Space::Xs.px(ui));
+    }
+
     let (enter, cmd_enter) = if has_focus && !picker_open {
         ui.input_mut(|input| {
             if input.modifiers.shift {
@@ -539,12 +579,25 @@ fn draw_composer(
         (false, false)
     };
 
+    if enter && run_slash.is_none() {
+        if slash_open {
+            let idx = state.slash_selected.min(slash_matches.len() - 1);
+            run_slash = Some((slash_matches[idx].command, String::new()));
+        } else if let Some((cmd, args)) = commands::match_exact(&state.input) {
+            run_slash = Some((cmd, args.to_owned()));
+        }
+    }
+
+    if let Some((cmd, args)) = run_slash {
+        execute_slash_command(state, cmd, args);
+    }
+
     let hint = if state.compacting {
         "Queue a message for after compaction… (Enter to queue)"
     } else if state.running {
         "Steer the running turn… (Enter steers, Cmd/Ctrl+Enter queues)"
     } else {
-        "Message Celeste… (Enter sends, Shift+Enter newline, Cmd/Ctrl+V pastes image)"
+        "Message Celeste… (/ for commands, Enter sends, Shift+Enter newline)"
     };
 
     let has_payload = !state.input.trim().is_empty() || !state.attachments.is_empty();
@@ -764,6 +817,8 @@ fn draw_transcript(
         .stick_to_bottom(pending_scroll.is_none());
     if let Some(y) = pending_scroll {
         scroll = scroll.vertical_scroll_offset(y);
+    } else if scroll_to_bottom {
+        scroll = scroll.vertical_scroll_offset(f32::MAX);
     }
 
     let mut markers: Vec<MinimapMarker> = Vec::new();
@@ -866,7 +921,8 @@ fn draw_transcript(
                         }
                     }
                     let mut view = transcript_markdown(&streaming);
-                    draw_celeste_block(ui, context, |ui| {
+                    let mut dummy_copy = false;
+                    let _ = draw_celeste_block(ui, context, false, &mut dummy_copy, |ui| {
                         ui.push_id((panel, "celeste-streaming"), |ui| {
                             if let Some(link) = show_markdown(ui, context, &mut view, context.theme)
                             {
@@ -881,6 +937,10 @@ fn draw_transcript(
             })
         })
         .inner;
+
+    let max_scroll = (output.content_size.y - output.inner_rect.height()).max(0.0);
+    state.scrolled_up =
+        !scroll_to_bottom && max_scroll > 24.0 && (max_scroll - output.state.offset.y) > 48.0;
 
     if show_minimap {
         state.minimap.markers = markers;
@@ -898,6 +958,64 @@ fn draw_transcript(
     } else {
         state.minimap.clear();
     }
+
+    // Floating jump-to-bottom pill when scrolled up.
+    if state.scrolled_up {
+        let live = state.running || !state.transcript.streaming.trim().is_empty();
+        let label = if live { "↓ New activity" } else { "↓" };
+        let palette = &context.theme.palette;
+        let text_color = if live {
+            theme::color(palette.terminal[5])
+        } else {
+            theme::color(palette.text)
+        };
+        let border_color = if live {
+            theme::color(palette.terminal[5]).gamma_multiply(0.65)
+        } else {
+            theme::color(palette.border)
+        };
+        let right_edge = if show_minimap {
+            full_rect.right() - rail_width - 8.0
+        } else {
+            full_rect.right() - 10.0
+        };
+        let pill_w = if live { 116.0 } else { 28.0 };
+        let pill_h = 26.0;
+        let pill_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                (right_edge - pill_w).max(full_rect.left() + 8.0),
+                (output.inner_rect.bottom() - pill_h - 8.0).max(output.inner_rect.top()),
+            ),
+            egui::vec2(pill_w, pill_h),
+        );
+        let pill_id = egui::Id::new((panel, "celeste-scroll-bottom"));
+        let resp = ui
+            .interact(pill_rect, pill_id, egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let fill = if resp.hovered() {
+            theme::color(palette.surface)
+        } else {
+            theme::color(palette.surface).gamma_multiply(0.92)
+        };
+        ui.painter().rect(
+            pill_rect,
+            13.0,
+            fill,
+            egui::Stroke::new(1.0, border_color),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            pill_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(Control::font(ui) * 0.9),
+            text_color,
+        );
+        (&resp).tip("Jump to latest");
+        if resp.clicked() {
+            state.scroll_to_bottom = true;
+        }
+    }
     state.intents.extend(intents);
 }
 
@@ -914,12 +1032,29 @@ fn draw_entry(
             let palette = &context.theme.palette;
             let fill = theme::color(palette.surface).gamma_multiply(0.72);
             let rail = theme::color(palette.accent).gamma_multiply(0.85);
-            draw_message_block(ui, context, fill, rail, |ui| {
-                ui.add(
-                    Text::caption("You")
-                        .color(theme::color(palette.accent))
-                        .strong(),
-                );
+            let hover_id = ui.id().with(("celeste-user-hover", index));
+            let was_hovered = ui
+                .ctx()
+                .data(|data| data.get_temp::<bool>(hover_id).unwrap_or(false));
+            let mut copy_clicked = false;
+            let block_rect = draw_message_block(ui, context, fill, rail, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if was_hovered
+                            && !text.is_empty()
+                            && ui.add(Button::new("Copy").ghost()).clicked()
+                        {
+                            copy_clicked = true;
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                Text::caption("You")
+                                    .color(theme::color(palette.accent))
+                                    .strong(),
+                            );
+                        });
+                    });
+                });
                 if !text.is_empty() {
                     ui.add_space(4.0);
                     ui.add(Text::new(text.as_str()).wrap().selectable());
@@ -950,16 +1085,45 @@ fn draw_entry(
                     });
                 }
             });
+            let hovered = ui
+                .ctx()
+                .pointer_hover_pos()
+                .is_some_and(|pos| block_rect.contains(pos));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(hover_id, hovered));
+            if copy_clicked {
+                intents.push(ChatIntent::CopyText(text.clone()));
+            }
         }
         Entry::Assistant { text, view } => {
+            let hover_id = ui.id().with(("celeste-assistant-hover", index));
+            let was_hovered = ui
+                .ctx()
+                .data(|data| data.get_temp::<bool>(hover_id).unwrap_or(false));
+            let mut copy_clicked = false;
             let view = view.get_or_insert_with(|| transcript_markdown(text));
-            draw_celeste_block(ui, context, |ui| {
-                ui.push_id(("celeste-md", index), |ui| {
-                    if let Some(link) = show_markdown(ui, context, view, context.theme) {
-                        intents.push(ChatIntent::OpenLink(link));
-                    }
-                });
-            });
+            let block_rect = draw_celeste_block(
+                ui,
+                context,
+                was_hovered && !text.is_empty(),
+                &mut copy_clicked,
+                |ui| {
+                    ui.push_id(("celeste-md", index), |ui| {
+                        if let Some(link) = show_markdown(ui, context, view, context.theme) {
+                            intents.push(ChatIntent::OpenLink(link));
+                        }
+                    });
+                },
+            );
+            let hovered = ui
+                .ctx()
+                .pointer_hover_pos()
+                .is_some_and(|pos| block_rect.contains(pos));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(hover_id, hovered));
+            if copy_clicked {
+                intents.push(ChatIntent::CopyText(text.clone()));
+            }
         }
         Entry::Subagent(report) => draw_worker_report(ui, context, index, report, intents),
         Entry::Reasoning(row) => draw_reasoning(ui, context, index, row),
@@ -1012,6 +1176,7 @@ fn draw_burst(
     };
 
     let mut header_rect = egui::Rect::NOTHING;
+    let mut files_rect = egui::Rect::NOTHING;
     let inner_margin = if expanded {
         egui::Margin::symmetric(10, 6)
     } else {
@@ -1046,11 +1211,32 @@ fn draw_burst(
                 // Proportional DNA telemetry bar: visual fingerprint of the burst.
                 paint_burst_dna_bar(ui, burst, &colors, palette);
 
-                // Ultra-terse headline counters only (full breakdown lives in the tooltip).
+                // Ultra-terse headline counters only; `N files` opens a quick-jump popover.
                 if !burst.touched_paths.is_empty() {
                     let n = burst.touched_paths.len();
                     let noun = if n == 1 { "file" } else { "files" };
-                    ui.add(Text::caption(format!("{n} {noun}")).color(colors.mint));
+                    let files_btn = ui.add(
+                        Text::caption(format!("{n} {noun}"))
+                            .color(colors.mint)
+                            .clickable(),
+                    );
+                    files_rect = files_btn.rect;
+                    (&files_btn).tip("Open edited files");
+                    egui::Popup::menu(&files_btn)
+                        .style(theme::menu_style)
+                        .gap(Space::Xs.px(ui))
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                        .show(|ui| {
+                            for raw_path in &burst.touched_paths {
+                                let display = relative_display(cwd, Path::new(raw_path));
+                                if ui.add(MenuItem::new(display)).clicked() {
+                                    intents.push(ChatIntent::OpenFile {
+                                        path: PathBuf::from(raw_path),
+                                        line: None,
+                                    });
+                                }
+                            }
+                        });
                 } else {
                     ui.add(Text::caption(format!("{total_steps} steps")).color(colors.dim));
                 }
@@ -1088,6 +1274,10 @@ fn draw_burst(
             }
         });
 
+    let over_files = ui
+        .ctx()
+        .pointer_hover_pos()
+        .is_some_and(|pos| files_rect.contains(pos));
     let response = ui
         .interact(
             header_rect.expand2(egui::vec2(4.0, 2.0)),
@@ -1098,25 +1288,27 @@ fn draw_burst(
     ui.ctx()
         .data_mut(|data| data.insert_temp(id, response.hovered()));
 
-    // Tooltip carries the full breakdown + touched paths.
-    let mut tip = burst.plain_summary();
-    if !burst.touched_paths.is_empty() {
-        let paths = burst
-            .touched_paths
-            .iter()
-            .map(|path| relative_display(cwd, Path::new(path)))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !tip.is_empty() {
-            tip.push_str("\n\n");
+    // Tooltip carries the full breakdown + touched paths (unless hovering the files button itself).
+    if !over_files {
+        let mut tip = burst.plain_summary();
+        if !burst.touched_paths.is_empty() {
+            let paths = burst
+                .touched_paths
+                .iter()
+                .map(|path| relative_display(cwd, Path::new(path)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !tip.is_empty() {
+                tip.push_str("\n\n");
+            }
+            tip.push_str(&paths);
         }
-        tip.push_str(&paths);
-    }
-    if !tip.is_empty() {
-        (&response).tip(tip);
+        if !tip.is_empty() {
+            (&response).tip(tip);
+        }
     }
 
-    response.clicked()
+    response.clicked() && !over_files
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1151,6 +1343,33 @@ fn segment_gap(prev: SegmentSpacingKind, next: SegmentSpacingKind) -> f32 {
     }
 }
 
+/// Execute a composer `/` slash command, clearing the prompt input.
+fn execute_slash_command(state: &mut ChatState, cmd: SlashCommand, args: String) {
+    state.input.clear();
+    state.slash_selected = 0;
+    match cmd {
+        SlashCommand::Model => state.intents.push(ChatIntent::OpenModelPicker),
+        SlashCommand::Worker => state.intents.push(ChatIntent::OpenWorkerPicker),
+        SlashCommand::Compact => {
+            if args.is_empty() {
+                state.compact_text.clear();
+                state.compact_open = true;
+            } else {
+                state.intents.push(ChatIntent::Compact(args));
+            }
+        }
+        SlashCommand::Status => state.intents.push(ChatIntent::RequestStatus),
+        SlashCommand::Workers => state.workers_open = !state.workers_open,
+        SlashCommand::AutoApprove => {
+            let next = !state.auto_approve();
+            state.intents.push(ChatIntent::SetAutoApprove(next));
+        }
+        SlashCommand::Fork => state.intents.push(ChatIntent::Fork),
+        SlashCommand::New => state.intents.push(ChatIntent::NewChat),
+        SlashCommand::Reconnect => state.intents.push(ChatIntent::Reconnect),
+    }
+}
+
 /// Shared editorial message block used by both `You` and `Celeste` messages so
 /// they align cleanly to the same column while differentiating by rail & tint.
 fn draw_message_block(
@@ -1159,7 +1378,7 @@ fn draw_message_block(
     fill: egui::Color32,
     rail_color: egui::Color32,
     add: impl FnOnce(&mut egui::Ui),
-) {
+) -> egui::Rect {
     let frame = egui::Frame::NONE
         .fill(fill)
         .corner_radius(context.metrics.rounding)
@@ -1179,23 +1398,37 @@ fn draw_message_block(
         egui::pos2(rect.left() + 3.5, rect.bottom() - 5.0),
     );
     ui.painter().rect_filled(rail, 1.25, rail_color);
+    rect
 }
 
 /// Editorial "✦ Celeste" message container matching `You` messages with a
 /// softer angelcore lavender rail and subtle surface tint.
-fn draw_celeste_block(ui: &mut egui::Ui, context: &UiContext<'_>, add: impl FnOnce(&mut egui::Ui)) {
+fn draw_celeste_block(
+    ui: &mut egui::Ui,
+    context: &UiContext<'_>,
+    show_copy: bool,
+    copy_clicked: &mut bool,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Rect {
     let colors = TranscriptColors::new(context);
     let fill = theme::color(context.theme.palette.surface).gamma_multiply(0.36);
     let rail = colors.lavender.gamma_multiply(0.80);
     draw_message_block(ui, context, fill, rail, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            ui.add(Text::caption("✦").color(colors.lavender));
-            ui.add(Text::caption("Celeste").color(colors.lavender).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if show_copy && ui.add(Button::new("Copy").ghost()).clicked() {
+                    *copy_clicked = true;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.add(Text::caption("✦").color(colors.lavender));
+                    ui.add(Text::caption("Celeste").color(colors.lavender).strong());
+                });
+            });
         });
         ui.add_space(4.0);
         add(ui);
-    });
+    })
 }
 
 /// Small 16x16 rounded inline thumbnail preview inside an attachment chip.
@@ -2483,6 +2716,16 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                                 .unwrap_or_else(|| path.display().to_string())
                         ));
                     }
+                }
+            }
+        }
+        ChatIntent::CopyText(text) => {
+            if let Some(mut clipboard) = world.get_resource_mut::<Clipboard>() {
+                match clipboard.write_text(&text) {
+                    Ok(()) => world.bedtime_mut().notify(Notification::info("Copied")),
+                    Err(error) => world
+                        .bedtime_mut()
+                        .notify(Notification::warning(format!("Couldn't copy: {error}"))),
                 }
             }
         }

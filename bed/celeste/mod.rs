@@ -8,6 +8,7 @@
 mod ambient;
 mod attachments;
 pub mod chat;
+mod commands;
 pub mod list;
 mod models;
 mod shader;
