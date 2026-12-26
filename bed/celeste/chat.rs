@@ -363,8 +363,8 @@ fn draw_bar(
                     state.intents.push(ChatIntent::Reconnect);
                 }
                 ui.separator();
-                if ui.add(MenuItem::new("Delete thread…").danger()).clicked() {
-                    state.dialog = Some(ChatDialog::DeleteThread);
+                if ui.add(MenuItem::new("Delete thread").danger()).clicked() {
+                    state.intents.push(ChatIntent::DeleteThread);
                 }
             });
 
@@ -2144,68 +2144,40 @@ fn draw_dialog_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
     let mut action: Option<ChatIntent> = None;
     let mut close = ui.input(|input| input.key_pressed(egui::Key::Escape));
 
-    let tone = match dialog {
-        ChatDialog::Rename { .. } => Tone::Neutral,
-        ChatDialog::DeleteThread => Tone::Error,
-    };
-    Card::new()
-        .tone(tone)
-        .fill_width()
-        .show(ui, |ui| match dialog {
-            ChatDialog::Rename { text } => {
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let mut rename = ui.add(Button::new("Rename").primary()).clicked();
-                        if ui.add(Button::new("Cancel").ghost()).clicked() {
-                            close = true;
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            let field = ui.add(
-                                TextField::new(text)
-                                    .id(egui::Id::new((panel, "celeste-rename-thread")))
-                                    .hint("Thread title")
-                                    .label("Thread title")
-                                    .fill_width(),
-                            );
-                            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                rename = true;
-                            }
-                        });
-                        if rename {
-                            let title = text.trim().to_owned();
-                            if title.is_empty() || title.contains(char::is_control) {
-                                state.notice = Some(Notice::Error(
-                                    "Enter a non-empty, single-line title".into(),
-                                ));
-                                close = false;
-                            } else {
-                                action = Some(ChatIntent::RenameThread(title));
-                            }
+    Card::new().fill_width().show(ui, |ui| match dialog {
+        ChatDialog::Rename { text } => {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut rename = ui.add(Button::new("Rename").primary()).clicked();
+                    if ui.add(Button::new("Cancel").ghost()).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let field = ui.add(
+                            TextField::new(text)
+                                .id(egui::Id::new((panel, "celeste-rename-thread")))
+                                .hint("Thread title")
+                                .label("Thread title")
+                                .fill_width(),
+                        );
+                        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            rename = true;
                         }
                     });
-                });
-            }
-            ChatDialog::DeleteThread => {
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(Button::new("Delete").danger()).clicked() {
-                            action = Some(ChatIntent::DeleteThread);
+                    if rename {
+                        let title = text.trim().to_owned();
+                        if title.is_empty() || title.contains(char::is_control) {
+                            state.notice =
+                                Some(Notice::Error("Enter a non-empty, single-line title".into()));
+                            close = false;
+                        } else {
+                            action = Some(ChatIntent::RenameThread(title));
                         }
-                        if ui.add(Button::new("Cancel").ghost()).clicked() {
-                            close = true;
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(
-                                Text::new(format!("Delete \"{}\"?", state.title))
-                                    .tone(Tone::Error)
-                                    .strong()
-                                    .truncate(),
-                            );
-                        });
-                    });
+                    }
                 });
-            }
-        });
+            });
+        }
+    });
     ui.add_space(Space::Xs.px(ui));
 
     if let Some(action) = action {

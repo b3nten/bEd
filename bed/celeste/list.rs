@@ -91,7 +91,6 @@ pub struct CelesteListState {
 /// A dialog the list panel is showing.
 pub enum ListDialog {
     Rename { id: u64, text: String },
-    Delete { id: u64, title: String },
 }
 
 /// What the list panel asks for, done in the update system.
@@ -313,12 +312,11 @@ fn draw_list(
                                                         });
                                                     }
                                                     if ui
-                                                        .add(MenuItem::new("Delete…").danger())
+                                                        .add(MenuItem::new("Delete").danger())
                                                         .clicked()
                                                     {
-                                                        state.dialog = Some(ListDialog::Delete {
+                                                        state.intents.push(ListIntent::Delete {
                                                             id: session.id,
-                                                            title: session.title.clone(),
                                                         });
                                                     }
                                                 });
@@ -526,13 +524,15 @@ fn draw_dialog(ui: &mut egui::Ui, panel: Entity, state: &mut CelesteListState) {
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.add_space(Space::Sm.px(ui));
                 let mut rename = enter;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(Button::new("Rename").primary()).clicked() {
-                        rename = true;
-                    }
-                    if ui.add(Button::new("Cancel").ghost()).clicked() {
-                        close = true;
-                    }
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(Button::new("Rename").primary()).clicked() {
+                            rename = true;
+                        }
+                        if ui.add(Button::new("Cancel").ghost()).clicked() {
+                            close = true;
+                        }
+                    });
                 });
                 if rename {
                     let title = text.trim().to_owned();
@@ -544,27 +544,6 @@ fn draw_dialog(ui: &mut egui::Ui, panel: Entity, state: &mut CelesteListState) {
                         action = Some(ListIntent::Rename { id: *id, title });
                     }
                 }
-            });
-        }
-        ListDialog::Delete { id, title } => {
-            Card::new().tone(Tone::Error).fill_width().show(ui, |ui| {
-                ui.add(Text::new("Delete session?").strong());
-                ui.add_space(Space::Xs.px(ui));
-                ui.add(Text::new(format!("#{id} · {title}")).strong());
-                ui.add(
-                    Text::new("Deletes the session and all of its threads. This cannot be undone.")
-                        .tone(Tone::Error)
-                        .wrap(),
-                );
-                ui.add_space(Space::Sm.px(ui));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(Button::new("Delete").danger()).clicked() {
-                        action = Some(ListIntent::Delete { id: *id });
-                    }
-                    if ui.add(Button::new("Cancel").ghost()).clicked() {
-                        close = true;
-                    }
-                });
             });
         }
     }

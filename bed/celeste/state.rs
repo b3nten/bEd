@@ -497,7 +497,6 @@ impl Transcript {
 /// A dialog the chat panel is showing.
 pub enum ChatDialog {
     Rename { text: String },
-    DeleteThread,
 }
 
 /// Runtime state of a [`CelesteChatPanel`](crate::celeste::chat::CelesteChatPanel):
