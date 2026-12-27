@@ -53,7 +53,7 @@ pub const COMMANDS: &[SlashEntry] = &[
     SlashEntry {
         command: SlashCommand::Workers,
         name: "workers",
-        description: "Toggle the active workers dock",
+        description: "Show active workers",
     },
     SlashEntry {
         command: SlashCommand::AutoApprove,
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(names(&filter("onnect")), vec!["reconnect"]);
         assert_eq!(names(&filter("orker")), vec!["worker", "workers"]);
         assert_eq!(names(&filter("checkpoint")), vec!["compact"]);
-        assert_eq!(names(&filter("dock")), vec!["workers"]);
+        assert_eq!(names(&filter("active")), vec!["workers"]);
         assert_eq!(names(&filter("session")), vec!["status", "new"]);
         assert_eq!(names(&filter("CHECKPOINT")), vec!["compact"]);
     }

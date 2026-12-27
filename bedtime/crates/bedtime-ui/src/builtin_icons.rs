@@ -30,6 +30,7 @@ icon_catalog! {
     CloudDownload => "cloud-download",
     ArrowDownToLine => "arrow-down-to-line",
     ArrowUpFromLine => "arrow-up-from-line",
+    ExternalLink => "external-link",
     RefreshCw => "refresh-cw",
     RotateCcw => "rotate-ccw",
     Trash => "trash",

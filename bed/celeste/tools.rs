@@ -42,7 +42,7 @@ pub(super) fn draw_details(
         "edit" | "write" => draw_change(ui, context, index, tool, cwd, intents, &colors),
         "bash" | "shell" => draw_bash(ui, context, tool, &colors),
         "host_info" => draw_host(ui, context, tool, &colors),
-        "read" | "view_image" => draw_read(ui, context, index, tool, cwd, intents, &colors),
+        "read" | "view_image" => draw_read(ui, context, index, tool, &colors),
         "web_fetch" => draw_web_fetch(ui, context, index, tool, intents, &colors),
         "web_search" => draw_web_search(ui, context, tool, intents, &colors),
         "skill" => draw_skill(ui, context, index, tool, &colors),
@@ -152,18 +152,23 @@ fn translucent(color: egui::Color32, alpha: u8) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
-fn clickable_row(
+/// Keep the open action beside even a truncated path, separate from row disclosure.
+pub(super) fn file_action(
     ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    add: impl FnOnce(&mut egui::Ui),
+    label: String,
+    colors: &TranscriptColors,
 ) -> egui::Response {
-    let id = ui.id().with(salt);
-    let response = ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.horizontal(|ui| add(ui));
+    let open = bedtime::ui::Button::icon_only(BuiltinIcon::ExternalLink, format!("Open {label}"))
+        .ghost()
+        .muted(true);
+    let room = (ui.available_width() - open.width_in(ui) - ui.spacing().item_spacing.x).max(1.0);
+    ui.scope(|ui| {
+        ui.set_max_width(room);
+        ui.add(Text::new(&label).color(colors.secondary).truncate());
     });
-    ui.interact(response.response.rect, id, egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = ui.add(open);
+    (&response).tip(format!("Open {label} in bEd"));
+    response
 }
 
 fn show_path(cwd: &Path, path: &Path) -> String {
@@ -819,13 +824,17 @@ fn format_duration(duration: Duration) -> String {
 // ---------------------------------------------------------------------------
 // read / images
 
+pub(super) fn read_start(text: &str) -> Option<u32> {
+    text.lines()
+        .find_map(parse_numbered_line)
+        .map(|(line, _)| line)
+}
+
 fn draw_read(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
     tool: &mut ToolRow,
-    cwd: &Path,
-    intents: &mut Vec<ChatIntent>,
     colors: &TranscriptColors,
 ) {
     let Some(result) = tool.result.as_ref() else {
@@ -836,18 +845,7 @@ fn draw_read(
         .target_path()
         .map(PathBuf::from)
         .or_else(|| result.output.written.first().cloned());
-    let annotation = result.output.annotation.clone().unwrap_or_default();
     if !result.output.attachments.is_empty() {
-        draw_file_header(
-            ui,
-            context,
-            cwd,
-            path.as_deref(),
-            &annotation,
-            None,
-            intents,
-            colors,
-        );
         draw_attachments(ui, context, index, &result.output.attachments, colors);
         let caption = result.output.text.trim();
         if !caption.is_empty() {
@@ -855,19 +853,8 @@ fn draw_read(
         }
         return;
     }
-    let text = result.output.text.trim_end_matches('\n').to_owned();
-    if let Some(excerpt) = parse_read(&text) {
-        let start = excerpt.lines.first().map(|(line, _)| *line);
-        draw_file_header(
-            ui,
-            context,
-            cwd,
-            path.as_deref(),
-            &annotation,
-            start,
-            intents,
-            colors,
-        );
+    let text = result.output.text.trim_end_matches('\n');
+    if let Some(excerpt) = parse_read(text) {
         let language = path.as_deref().map(language_for).unwrap_or("");
         let source = fenced(language, &excerpt.code());
         let view = tool
@@ -880,18 +867,6 @@ fn draw_read(
             ui.add(Text::caption(note).color(colors.dim).wrap());
         }
     } else {
-        if let Some(path) = path.as_deref() {
-            draw_file_header(
-                ui,
-                context,
-                cwd,
-                Some(path),
-                &annotation,
-                None,
-                intents,
-                colors,
-            );
-        }
         detail_text(ui, text.trim(), colors.ink);
     }
 }
@@ -918,14 +893,7 @@ fn draw_file_header(
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if let Some(path) = path {
                     let name = show_path(cwd, path);
-                    let link = ui.add(
-                        Text::new(name)
-                            .color(colors.secondary)
-                            .truncate()
-                            .clickable(),
-                    );
-                    (&link).tip("Open file");
-                    if link.clicked() {
+                    if file_action(ui, name, colors).clicked() {
                         intents.push(ChatIntent::OpenFile {
                             path: path.to_path_buf(),
                             line,
@@ -1389,14 +1357,7 @@ fn draw_diff_card(
             ui.add(Text::new(format!("+{added}")).color(colors.mint));
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let name = relative_display(cwd, &diff.path);
-                let link = ui.add(
-                    Text::new(name)
-                        .color(colors.secondary)
-                        .truncate()
-                        .clickable(),
-                );
-                (&link).tip("Open file");
-                if link.clicked() {
+                if file_action(ui, name, colors).clicked() {
                     intents.push(ChatIntent::OpenFile {
                         path: diff.path.clone(),
                         line: first,
@@ -1636,13 +1597,14 @@ fn draw_file_hits(
         CodeScroll::Vertical,
         MAX_EXPANDED_HEIGHT,
         |ui| {
-            for (hit_index, hit) in hits[..shown].iter().enumerate() {
+            for hit in &hits[..shown] {
                 let path = Path::new(&hit.path);
                 let label = match hit.line {
                     Some(line) => format!("{}:{line}", show_path(cwd, path)),
                     None => show_path(cwd, path),
                 };
-                let response = clickable_row(ui, (index, "hit", hit_index), |ui| {
+                let row = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     {
                         let mut frame = context.frame(ui);
                         frame.icon(
@@ -1651,12 +1613,12 @@ fn draw_file_hits(
                             colors.dim,
                         );
                     }
-                    ui.add(Text::new(label).color(colors.secondary).truncate());
+                    file_action(ui, label, colors)
                 });
                 if let Some(text) = &hit.text {
-                    (&response).tip(one_line(text).unwrap_or_default());
+                    (&row.response).tip(one_line(text).unwrap_or_default());
                 }
-                if response.clicked() {
+                if row.inner.clicked() {
                     intents.push(ChatIntent::OpenFile {
                         path: PathBuf::from(&hit.path),
                         line: hit.line,

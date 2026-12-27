@@ -2,7 +2,7 @@
 //! `WindowMenu` asks for it too (one button, or the bar, as `CompactMenu`
 //! says), and the tool buttons that open (or drag out) panels.
 use bedtime::file_explorer::FileExplorer;
-use bedtime::ui::{BuiltinIcon, Icon, Tip, UiContext, UiFrame, egui};
+use bedtime::ui::{BuiltinIcon, Icon, IconSource, Tip, UiContext, UiFrame, egui};
 use bedtime::workbench::{
     Action, ActionId, BedtimeWorldExt as _, InvocationContext, LayoutSurface, PanelFactory, Show,
     ShowPanel, StandardMenus, Titlebar, draw_menu_bar, draw_menu_button, native_menu_shown,
@@ -80,15 +80,24 @@ pub fn fit(world: &mut World) {
     }
 }
 
-/// bEd's own icon (the app's `bed.svg`), on the menu button.
+/// App-specific artwork alongside the standard panel icons.
 #[derive(Resource)]
-pub struct MenuIcon(pub Handle<Icon>);
+pub struct TitlebarIcons {
+    menu: Handle<Icon>,
+    celeste: Handle<Icon>,
+}
 
-impl FromWorld for MenuIcon {
+impl FromWorld for TitlebarIcons {
     fn from_world(world: &mut World) -> Self {
         let icon = Icon::from_svg(include_bytes!("../src/bed/assets/bed.svg"))
             .expect("bed.svg must be valid");
-        Self(world.resource_mut::<Assets<Icon>>().add(icon))
+        let celeste = Icon::from_svg(include_bytes!("../src/bed/assets/celeste.svg"))
+            .expect("celeste.svg must be valid");
+        let mut assets = world.resource_mut::<Assets<Icon>>();
+        Self {
+            menu: assets.add(icon),
+            celeste: assets.add(celeste),
+        }
     }
 }
 
@@ -107,7 +116,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
                 );
                 left.add_space(4.0);
                 left.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
-                let icon = world.resource::<MenuIcon>().0.clone();
+                let icon = world.resource::<TitlebarIcons>().menu.clone();
                 draw_menu_button(&mut context.frame(&mut left), world, root, |frame| {
                     menu_button(frame, &icon)
                 })
@@ -122,7 +131,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
         };
         world.bedtime_mut().notify_failure("Menu", result);
     }
-    // From the right: structure, git, files, search, terminal.
+    // From the right: structure, git, files, search, terminal, Celeste.
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -139,6 +148,8 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
             PanelFactory::of::<bedtime::search::SearchPanel>(),
         );
         tool::<bedtime::terminal::TerminalPanel>(ui, world, context, BuiltinIcon::Terminal);
+        let angel = world.resource::<TitlebarIcons>().celeste.clone();
+        tool::<crate::celeste::CelestePanel>(ui, world, context, angel);
     });
 }
 
@@ -171,7 +182,7 @@ fn tool<P: ShowPanel>(
     ui: &mut egui::Ui,
     world: &mut World,
     context: &UiContext<'_>,
-    icon: BuiltinIcon,
+    icon: impl Into<IconSource>,
 ) {
     tool_for::<Show<P>>(ui, world, context, icon, PanelFactory::of::<P>());
 }
@@ -182,7 +193,7 @@ fn tool_for<C: Action>(
     ui: &mut egui::Ui,
     world: &mut World,
     context: &UiContext<'_>,
-    icon: BuiltinIcon,
+    icon: impl Into<IconSource>,
     factory: PanelFactory,
 ) {
     let command = ActionId::of::<C>();
@@ -198,11 +209,18 @@ fn tool_for<C: Action>(
         Some(chord) => format!("{} ({})", C::LABEL, chord.label()),
         None => C::LABEL.to_owned(),
     };
+    let icon = icon.into();
+    let custom = matches!(icon, IconSource::Asset(_));
     ui.add_enabled_ui(enabled, |ui| {
         let response = context
             .frame(ui)
             .icon_ink_button(icon, 16.0)
             .interact(egui::Sense::click_and_drag());
+        if custom {
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, C::LABEL)
+            });
+        }
         (&response).tip(tooltip);
         panel_drag_source(&response, factory.clone());
         if response.clicked() {

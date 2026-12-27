@@ -8,8 +8,8 @@ use bedtime::ui::{
 };
 use bedtime::workbench::persistence::ReflectPersist;
 use bedtime::workbench::{
-    ActionHandler, ActionInvocation, ActionResult, BedtimeWorldExt as _, Handler, Panel, Placement,
-    Root, ShowPanel,
+    ActionHandler, ActionInvocation, ActionResult, BedtimeWorldExt as _, Handler, Panel,
+    PanelFactory, PanelFactoryPayload, Placement, Root, ShowPanel,
 };
 use bevy::prelude::*;
 use celeste_client::{SessionInfo, ThreadId};
@@ -112,6 +112,47 @@ fn new_chat_action(world: &mut World, invocation: ActionInvocation) -> ActionRes
         .ok_or("Target is not a Celeste panel")?;
     state.intents.push(ListIntent::NewChat);
     Ok(())
+}
+
+/// A drag source's constructor: opens `session`'s main thread in a chat panel
+/// where it is dropped. Sessions without a main thread are not offered as drag
+/// sources; they stay click-only until the server has created one.
+pub(crate) fn session_factory(session: SessionInfo) -> PanelFactory {
+    PanelFactory::new(CelesteChatPanel::LABEL, move |world, area| {
+        let Some(thread) = session.main_thread_id else {
+            return Entity::PLACEHOLDER;
+        };
+        // LiveSessions has one connection per thread. Move an existing tab
+        // (including its draft) rather than detaching it by opening a duplicate.
+        let existing = world
+            .query::<(Entity, &CelesteChatPanel)>()
+            .iter(world)
+            .find_map(|(entity, chat)| (chat.thread_id == thread.get()).then_some(entity));
+        if let Some(panel) = existing {
+            return world
+                .bedtime_mut()
+                .layouts_mut()
+                .move_tab(panel, area, usize::MAX)
+                .map(|()| panel)
+                .unwrap_or(Entity::PLACEHOLDER);
+        }
+        let session_id = Some(session.id);
+        let title = session.title.clone();
+        world
+            .bedtime_mut()
+            .open_panel_at(
+                (
+                    CelesteChatPanel {
+                        thread_id: thread.get(),
+                        session_id,
+                        title: title.clone(),
+                    },
+                    ChatState::new(thread, session_id, title),
+                ),
+                Placement::In(area),
+            )
+            .unwrap_or(Entity::PLACEHOLDER)
+    })
 }
 
 fn draw_list(
@@ -281,7 +322,18 @@ fn draw_list(
                                                     row =
                                                         row.trailing(format!("{running_workers}w"));
                                                 }
-                                                let response = ui.add(row);
+                                                let response = ui
+                                                    .add(row)
+                                                    .interact(egui::Sense::click_and_drag());
+                                                if response.drag_started()
+                                                    && session.main_thread_id.is_some()
+                                                {
+                                                    response.dnd_set_drag_payload(
+                                                        PanelFactoryPayload::new(session_factory(
+                                                            session.clone(),
+                                                        )),
+                                                    );
+                                                }
                                                 if needs_approval {
                                                     paint_approval_dot(ui, response.rect);
                                                 }

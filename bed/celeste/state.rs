@@ -532,6 +532,8 @@ pub struct ChatState {
     pub attaching: bool,
     pub attach_error: Option<String>,
     pub scroll_to_bottom: bool,
+    /// Last measured maximum vertical scroll offset of the transcript.
+    pub last_max_scroll: f32,
     /// True when the user has scrolled meaningfully away from the bottom.
     pub scrolled_up: bool,
     /// Selected index in the inline `/` slash-command popup.
@@ -599,6 +601,7 @@ impl ChatState {
             attaching: false,
             attach_error: None,
             scroll_to_bottom: false,
+            last_max_scroll: 0.0,
             scrolled_up: false,
             slash_selected: 0,
             burst_overrides: HashMap::new(),

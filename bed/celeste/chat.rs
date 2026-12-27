@@ -146,6 +146,7 @@ fn draw_chat(
         context,
     }: ViewUi<ChatState>,
     panels: Query<&CelesteChatPanel>,
+    presentations: Query<&bedtime::workbench::PanelPresentation>,
     halos: Query<&HaloTarget>,
     connection: Option<Res<CelesteConnection>>,
     root: Option<Res<Root>>,
@@ -174,18 +175,43 @@ fn draw_chat(
             .hover_pos()
             .is_some_and(|pos| panel_rect.contains(pos))
     });
-    if pointer_in_panel {
-        let dropped: Vec<PathBuf> = ui.ctx().input(|input| {
-            input
-                .raw
-                .dropped_files
+    // Leave ordinary document drops to the workspace. During a drag the OS may
+    // not disclose a path until release, so allow the preview in that case.
+    let image_path = |path: &Path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                ["png", "jpg", "jpeg", "jfif", "gif", "webp"]
+                    .iter()
+                    .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+            })
+    };
+    let dragging = pointer_in_panel
+        && ui.input(|i| {
+            i.raw
+                .hovered_files
                 .iter()
-                .filter(|file| !file.path().as_os_str().is_empty())
-                .map(|file| file.path().to_path_buf())
-                .collect()
+                .any(|file| file.path.as_deref().is_none_or(image_path))
         });
-        if !dropped.is_empty() {
-            state.intents.push(ChatIntent::AttachPaths(dropped));
+    if pointer_in_panel {
+        let mut images = Vec::new();
+        // For mixed drops, leave the other files in the layout's input.
+        let remaining = ui.input_mut(|i| {
+            i.raw.dropped_files.retain(|file| {
+                if image_path(file.path()) {
+                    images.push(file.path().to_owned());
+                    false
+                } else {
+                    true
+                }
+            });
+            !i.raw.dropped_files.is_empty()
+        });
+        if !remaining && (dragging || !images.is_empty()) {
+            bedtime::workbench::PanelFactoryPayload::reserve_for_content(ui.ctx());
+        }
+        if !images.is_empty() {
+            state.intents.push(ChatIntent::AttachPaths(images));
         }
     }
 
@@ -200,20 +226,6 @@ fn draw_chat(
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
-            if state.workers_open {
-                egui::Panel::top(egui::Id::new((panel, "celeste-workers-dock")))
-                    .show_separator_line(false)
-                    .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                        left: 12,
-                        right: 12,
-                        top: 40,
-                        bottom: 4,
-                    }))
-                    .show(ui, |ui| {
-                        draw_workers_dock(ui, panel, state);
-                    });
-            }
-
             egui::Panel::bottom(egui::Id::new((panel, "celeste-chat-composer")))
                 .show_separator_line(false)
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 8)))
@@ -227,7 +239,8 @@ fn draw_chat(
                     if let Ok(target) = halos.get(panel) {
                         shader::paint_halo_texture(ui, panel_rect, target);
                     }
-                    draw_transcript(ui, &context, panel, state, &server, &cwd);
+                    let focused = presentations.get(panel).is_ok_and(|p| p.focused);
+                    draw_transcript(ui, &context, panel, state, &server, &cwd, focused);
                 });
         });
 
@@ -236,7 +249,39 @@ fn draw_chat(
         draw_bar(&mut frame, panel, state, saved, panel_rect);
     }
 
-    draw_picker(ui, &context, panel, state, catalog, catalog_version);
+    if dragging {
+        let palette = &context.theme.palette;
+        let painter = ui
+            .painter()
+            .with_clip_rect(panel_rect.intersect(ui.clip_rect()));
+        bedtime::ui::paint_drop_overlay(&painter, palette, panel_rect.shrink(3.0), 5.0);
+        let label = painter.layout_no_wrap(
+            "Drop images to attach".into(),
+            egui::TextStyle::Body.resolve(ui.style()),
+            theme::color(palette.text),
+        );
+        let badge = egui::Rect::from_center_size(
+            panel_rect.center(),
+            label.size() + egui::vec2(28.0, 18.0),
+        );
+        painter.rect(
+            badge,
+            7.0,
+            theme::color(palette.surface),
+            egui::Stroke::new(1.0, theme::color(palette.accent)),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(
+            badge.min + egui::vec2(14.0, 9.0),
+            label,
+            theme::color(palette.text),
+        );
+    }
+    if state.workers_open {
+        draw_workers_modal(ui, panel, state);
+    } else {
+        draw_picker(ui, &context, panel, state, catalog, catalog_version);
+    }
 }
 
 /// The floating bar over the chat: the thread menu, model and worker icons,
@@ -319,7 +364,7 @@ fn draw_bar(
             };
             let workers =
                 f.ui.add(Button::new(text).ghost().selected(state.workers_open));
-            (&workers).tip("Toggle workers panel");
+            (&workers).tip("Show workers");
             if workers.clicked() {
                 state.workers_open = !state.workers_open;
             }
@@ -510,7 +555,7 @@ fn draw_composer(
         ui.add_space(Space::Xs.px(ui));
     }
 
-    let picker_open = state.picker.is_some();
+    let picker_open = state.picker.is_some() || state.workers_open;
     let input_id = egui::Id::new((panel, "celeste-prompt-input"));
     let has_focus = ui.memory(|memory| memory.has_focus(input_id));
     let paste_image = ui.input(|input| {
@@ -633,42 +678,26 @@ fn draw_composer(
             ui.set_width(ui.available_width());
 
             if !state.attachments.is_empty() {
-                let mut remove = None;
-                Row::new().wrap().gap(Space::Xs).show(ui, |ui| {
-                    for (index, attachment) in state.attachments.iter().enumerate() {
-                        let label = attachment.label();
-                        let tex_id = egui::Id::new((
-                            panel,
-                            "celeste-pending-thumb",
-                            index,
-                            attachment.attachment.data.len(),
-                        ));
-                        let chip = egui::Frame::NONE
-                            .fill(theme::color(palette.border).gamma_multiply(0.38))
-                            .corner_radius(5.0)
-                            .inner_margin(egui::Margin::symmetric(6, 3))
-                            .show(ui, |ui| {
-                                Row::new().gap(Space::Xs).show(ui, |ui| {
-                                    paint_attachment_thumb(ui, tex_id, &attachment.attachment);
-                                    ui.add(Text::caption(&label).muted());
-                                    let close = ui.add(
-                                        Button::icon_only(BuiltinIcon::Close, "Remove attachment")
-                                            .ghost(),
-                                    );
-                                    if close.clicked() {
-                                        remove = Some(index);
-                                    }
-                                });
-                            });
-                        attachment_hover_preview(
-                            &chip.response,
-                            tex_id,
-                            &attachment.attachment,
-                            &label,
-                        );
-                    }
-                });
-                if let Some(index) = remove {
+                let items: Vec<AttachmentChip<'_>> = state
+                    .attachments
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let label = item.label();
+                        AttachmentChip {
+                            short: label.clone(),
+                            tooltip: label,
+                            tex_id: egui::Id::new((
+                                panel,
+                                "celeste-pending-thumb",
+                                index,
+                                item.attachment.data.len(),
+                            )),
+                            attachment: &item.attachment,
+                        }
+                    })
+                    .collect();
+                if let Some(index) = draw_attachment_chips(ui, palette, &items, true) {
                     state.attachments.remove(index);
                 }
                 ui.add_space(Space::Xs.px(ui));
@@ -752,6 +781,7 @@ fn draw_transcript(
     state: &mut ChatState,
     server: &ServerStatus,
     cwd: &Path,
+    focused: bool,
 ) {
     if let ServerStatus::Error(error) = server {
         Card::new().tone(Tone::Warning).fill_width().show(ui, |ui| {
@@ -817,10 +847,47 @@ fn draw_transcript(
         .stick_to_bottom(pending_scroll.is_none());
     if let Some(y) = pending_scroll {
         scroll = scroll.vertical_scroll_offset(y);
-    } else if scroll_to_bottom {
-        scroll = scroll.vertical_scroll_offset(f32::MAX);
+    } else if scroll_to_bottom && state.last_max_scroll > 0.0 {
+        scroll = scroll.vertical_scroll_offset(state.last_max_scroll);
     }
 
+    let mut messages = Vec::new();
+    let nav_id = egui::Id::new((panel, "message-navigation"));
+    let can_navigate = focused
+        && ui.is_enabled()
+        && !state.workers_open
+        && state.picker.is_none()
+        && !egui::Popup::is_any_open(ui.ctx())
+        && !ui.ctx().egui_wants_keyboard_input();
+    let direction = if can_navigate {
+        ui.input_mut(|i| {
+            if !i.modifiers.is_none() {
+                return 0;
+            }
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                -1
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                1
+            } else {
+                0
+            }
+        })
+    } else {
+        0
+    };
+    if !can_navigate
+        || scroll_to_bottom
+        || pending_scroll.is_some()
+        || ui.input(|i| {
+            i.pointer.any_pressed()
+                || i.raw
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
+        })
+    {
+        ui.ctx().data_mut(|d| d.remove::<usize>(nav_id));
+    }
     let mut markers: Vec<MinimapMarker> = Vec::new();
     let output = ui
         .scope_builder(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
@@ -868,6 +935,9 @@ fn draw_transcript(
                             let entry = &mut state.transcript.entries[index];
                             draw_entry(ui, context, index, entry, cwd, &mut intents);
                             let y_max = ui.cursor().top() - content_top;
+                            if matches!(entry, Entry::User { .. } | Entry::Assistant { .. }) {
+                                messages.push((index, y_min, y_max));
+                            }
                             if let Some(marker) = entry_marker(entry, y_min, y_max) {
                                 markers.push(marker);
                             }
@@ -920,6 +990,7 @@ fn draw_transcript(
                             ui.add_space(gap);
                         }
                     }
+                    let start = ui.cursor().top() - content_top;
                     let mut view = transcript_markdown(&streaming);
                     let mut dummy_copy = false;
                     let _ = draw_celeste_block(ui, context, false, &mut dummy_copy, |ui| {
@@ -930,6 +1001,47 @@ fn draw_transcript(
                             }
                         });
                     });
+                    messages.push((
+                        state.transcript.entries.len(),
+                        start,
+                        ui.cursor().top() - content_top,
+                    ));
+                }
+                let mut selected = ui.ctx().data(|d| d.get_temp::<usize>(nav_id));
+                if direction != 0 && !messages.is_empty() {
+                    let top = ui.clip_rect().top() - content_top;
+                    let current = messages
+                        .iter()
+                        .position(|(index, _, _)| Some(*index) == selected);
+                    let next = message_target(&messages, current, top, direction);
+                    let (index, y, _) = messages[next];
+                    selected = Some(index);
+                    ui.ctx().data_mut(|d| d.insert_temp(nav_id, index));
+                    ui.scroll_to_rect(
+                        egui::Rect::from_min_size(
+                            egui::pos2(ui.min_rect().left(), content_top + y),
+                            egui::Vec2::splat(1.0),
+                        ),
+                        Some(egui::Align::TOP),
+                    );
+                }
+                if let Some((_, y, end)) = messages
+                    .iter()
+                    .find(|(index, _, _)| Some(*index) == selected)
+                {
+                    let bounds = egui::Rect::from_min_max(
+                        egui::pos2(ui.min_rect().left(), content_top + y),
+                        egui::pos2(ui.min_rect().right(), content_top + end - 2.0),
+                    );
+                    ui.painter().rect_stroke(
+                        bounds,
+                        context.metrics.rounding,
+                        egui::Stroke::new(
+                            1.0,
+                            theme::color(context.theme.palette.accent).gamma_multiply(0.65),
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
                 }
                 if scroll_to_bottom && pending_scroll.is_none() {
                     ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
@@ -939,6 +1051,7 @@ fn draw_transcript(
         .inner;
 
     let max_scroll = (output.content_size.y - output.inner_rect.height()).max(0.0);
+    state.last_max_scroll = max_scroll;
     state.scrolled_up =
         !scroll_to_bottom && max_scroll > 24.0 && (max_scroll - output.state.offset.y) > 48.0;
 
@@ -959,15 +1072,14 @@ fn draw_transcript(
         state.minimap.clear();
     }
 
-    // Floating jump-to-bottom pill when scrolled up.
+    // Floating jump-to-bottom button when scrolled up.
     if state.scrolled_up {
         let live = state.running || !state.transcript.streaming.trim().is_empty();
-        let label = if live { "↓ New activity" } else { "↓" };
         let palette = &context.theme.palette;
-        let text_color = if live {
+        let fg_color = if live {
             theme::color(palette.terminal[5])
         } else {
-            theme::color(palette.text)
+            theme::color(palette.text).gamma_multiply(0.85)
         };
         let border_color = if live {
             theme::color(palette.terminal[5]).gamma_multiply(0.65)
@@ -975,16 +1087,16 @@ fn draw_transcript(
             theme::color(palette.border)
         };
         let right_edge = if show_minimap {
-            full_rect.right() - rail_width - 8.0
+            full_rect.right() - rail_width - 10.0
         } else {
-            full_rect.right() - 10.0
+            full_rect.right() - 12.0
         };
-        let pill_w = if live { 116.0 } else { 28.0 };
-        let pill_h = 26.0;
+        let pill_w = if live { 114.0 } else { 28.0 };
+        let pill_h = 28.0;
         let pill_rect = egui::Rect::from_min_size(
             egui::pos2(
                 (right_edge - pill_w).max(full_rect.left() + 8.0),
-                (output.inner_rect.bottom() - pill_h - 8.0).max(output.inner_rect.top()),
+                (output.inner_rect.bottom() - pill_h - 10.0).max(output.inner_rect.top()),
             ),
             egui::vec2(pill_w, pill_h),
         );
@@ -997,26 +1109,78 @@ fn draw_transcript(
         } else {
             theme::color(palette.surface).gamma_multiply(0.92)
         };
-        ui.painter().rect(
+        let painter = ui.painter();
+        painter.rect(
             pill_rect,
-            13.0,
+            14.0,
             fill,
             egui::Stroke::new(1.0, border_color),
             egui::StrokeKind::Inside,
         );
-        ui.painter().text(
-            pill_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(Control::font(ui) * 0.9),
-            text_color,
+
+        // Crisp vector down-chevron (with stem) instead of a raw font glyph.
+        let icon_center = if live {
+            egui::pos2(pill_rect.left() + 14.0, pill_rect.center().y)
+        } else {
+            pill_rect.center()
+        };
+        let stroke = egui::Stroke::new(1.5, fg_color);
+        painter.line_segment(
+            [
+                egui::pos2(icon_center.x, icon_center.y - 4.5),
+                egui::pos2(icon_center.x, icon_center.y + 3.5),
+            ],
+            stroke,
         );
+        painter.add(egui::Shape::line(
+            vec![
+                egui::pos2(icon_center.x - 3.8, icon_center.y + 0.5),
+                egui::pos2(icon_center.x, icon_center.y + 4.3),
+                egui::pos2(icon_center.x + 3.8, icon_center.y + 0.5),
+            ],
+            stroke,
+        ));
+        if live {
+            painter.text(
+                egui::pos2(pill_rect.left() + 24.0, pill_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "New activity",
+                egui::FontId::proportional(Control::font(ui) * 0.88),
+                fg_color,
+            );
+        }
+
         (&resp).tip("Jump to latest");
         if resp.clicked() {
             state.scroll_to_bottom = true;
         }
     }
     state.intents.extend(intents);
+}
+
+// Keep the keyboard cursor independent of scroll animation and bottom clamping.
+fn message_target(
+    messages: &[(usize, f32, f32)],
+    current: Option<usize>,
+    top: f32,
+    direction: isize,
+) -> usize {
+    if let Some(index) = current {
+        return index
+            .saturating_add_signed(direction)
+            .min(messages.len() - 1);
+    }
+    if direction < 0 {
+        messages
+            .iter()
+            .rposition(|(_, y, _)| *y < top - 2.0)
+            .unwrap_or(0)
+    } else {
+        messages
+            .iter()
+            .position(|(_, y, _)| *y > top + 2.0)
+            .unwrap_or(messages.len() - 1)
+    }
 }
 
 fn draw_entry(
@@ -1061,28 +1225,25 @@ fn draw_entry(
                 }
                 if !attachments.is_empty() {
                     ui.add_space(6.0);
-                    Row::new().wrap().gap(Space::Xs).show(ui, |ui| {
-                        for (att_idx, item) in attachments.iter().enumerate() {
-                            let short = item.label.split(" · ").next().unwrap_or(&item.label);
-                            let tex_id = egui::Id::new(("celeste-user-thumb", index, att_idx));
-                            let pill = egui::Frame::NONE
-                                .fill(theme::color(palette.border).gamma_multiply(0.42))
-                                .corner_radius(4.0)
-                                .inner_margin(egui::Margin::symmetric(5, 2))
-                                .show(ui, |ui| {
-                                    Row::new().gap(Space::Xs).show(ui, |ui| {
-                                        paint_attachment_thumb(ui, tex_id, &item.attachment);
-                                        ui.add(Text::caption(short).muted());
-                                    });
-                                });
-                            attachment_hover_preview(
-                                &pill.response,
-                                tex_id,
-                                &item.attachment,
-                                &item.label,
-                            );
-                        }
-                    });
+                    let items: Vec<AttachmentChip<'_>> = attachments
+                        .iter()
+                        .enumerate()
+                        .map(|(att_idx, item)| {
+                            let short = item
+                                .label
+                                .split(" · ")
+                                .next()
+                                .unwrap_or(&item.label)
+                                .to_owned();
+                            AttachmentChip {
+                                short,
+                                tooltip: item.label.clone(),
+                                tex_id: egui::Id::new(("celeste-user-thumb", index, att_idx)),
+                                attachment: &item.attachment,
+                            }
+                        })
+                        .collect();
+                    let _ = draw_attachment_chips(ui, palette, &items, false);
                 }
             });
             let hovered = ui
@@ -1177,11 +1338,9 @@ fn draw_burst(
 
     let mut header_rect = egui::Rect::NOTHING;
     let mut files_rect = egui::Rect::NOTHING;
-    let inner_margin = if expanded {
-        egui::Margin::symmetric(10, 6)
-    } else {
-        egui::Margin::symmetric(8, 3)
-    };
+    let progress =
+        bedtime::ui::animate_expansion(ui.ctx(), id.with("open"), expanded, context.motion);
+    let inner_margin = egui::Margin::symmetric(8, 3);
 
     egui::Frame::NONE
         .fill(bg)
@@ -1189,9 +1348,6 @@ fn draw_burst(
         .corner_radius(context.metrics.rounding)
         .inner_margin(inner_margin)
         .show(ui, |ui| {
-            if expanded {
-                ui.set_width(ui.available_width());
-            }
             let hdr = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 ui.add(Text::new(chevron).color(colors.dim));
@@ -1246,7 +1402,8 @@ fn draw_burst(
             });
             header_rect = hdr.response.rect;
 
-            if expanded {
+            reveal(ui, id, progress, |ui| {
+                ui.set_width(ui.available_width());
                 ui.add_space(4.0);
                 let sep_y = ui.cursor().top();
                 let sep_rect = ui.available_rect_before_wrap();
@@ -1260,18 +1417,9 @@ fn draw_burst(
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for index in burst.start..burst.end {
-                    let entry = &mut entries[index];
-                    draw_entry(ui, context, index, entry, cwd, intents);
-                    match entry {
-                        Entry::User { .. } | Entry::Assistant { .. } => ui.add_space(6.0),
-                        Entry::Status(StatusRow {
-                            state: StatusState::Report(_),
-                            ..
-                        }) => ui.add_space(6.0),
-                        _ => {}
-                    }
+                    draw_entry(ui, context, index, &mut entries[index], cwd, intents);
                 }
-            }
+            });
         });
 
     let over_files = ui
@@ -1429,6 +1577,138 @@ fn draw_celeste_block(
         ui.add_space(4.0);
         add(ui);
     })
+}
+
+struct AttachmentChip<'a> {
+    short: String,
+    tooltip: String,
+    tex_id: egui::Id,
+    attachment: &'a celeste_core::Attachment,
+}
+
+/// Partition chip widths into wrapped rows that stay within `max_width`.
+fn pack_chip_rows(widths: &[f32], max_width: f32, gap: f32) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut row_w = 0.0_f32;
+    for (idx, &w) in widths.iter().enumerate() {
+        let clamped = w.min(max_width);
+        let needed = if idx == start { clamped } else { gap + clamped };
+        if idx > start && row_w + needed > max_width {
+            rows.push(start..idx);
+            start = idx;
+            row_w = clamped;
+        } else {
+            row_w += needed;
+        }
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    rows
+}
+
+/// Render attachment chips wrapped cleanly across multiple rows without
+/// overflowing the composer or user message card. Returns the removed index
+/// when `removable` is true and a chip's close button is clicked.
+fn draw_attachment_chips(
+    ui: &mut egui::Ui,
+    palette: &bedtime::ui::theme::Palette,
+    chips: &[AttachmentChip<'_>],
+    removable: bool,
+) -> Option<usize> {
+    if chips.is_empty() {
+        return None;
+    }
+    let gap = Space::Xs.px(ui);
+    let max_width = ui.available_width().max(80.0);
+    let pad_x = if removable { 6.0 } else { 5.0 };
+    let pad_y = if removable { 3 } else { 2 };
+    let close_w = if removable {
+        Button::icon_only(BuiltinIcon::Close, "Remove attachment")
+            .ghost()
+            .width_in(ui)
+    } else {
+        0.0
+    };
+    let font = ui
+        .style()
+        .text_styles
+        .get(&egui::TextStyle::Small)
+        .cloned()
+        .unwrap_or_else(|| egui::FontId::proportional(Control::font(ui) * 0.9));
+    let muted = theme::color(palette.muted);
+
+    let widths: Vec<f32> = chips
+        .iter()
+        .map(|chip| {
+            let text_w = ui
+                .painter()
+                .layout_no_wrap(chip.short.clone(), font.clone(), muted)
+                .size()
+                .x;
+            let thumb_w = if chip.attachment.media_type.starts_with("image/") {
+                16.0 + gap
+            } else {
+                0.0
+            };
+            let remove_w = if removable { close_w + gap } else { 0.0 };
+            (pad_x * 2.0 + thumb_w + text_w + remove_w + 4.0).min(max_width)
+        })
+        .collect();
+
+    let rows = pack_chip_rows(&widths, max_width, gap);
+    let fill = theme::color(palette.border).gamma_multiply(if removable { 0.38 } else { 0.42 });
+    let rounding = if removable { 5.0 } else { 4.0 };
+    let mut removed = None;
+
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = gap;
+        for range in rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for idx in range {
+                    let chip = &chips[idx];
+                    let has_thumb = chip.attachment.media_type.starts_with("image/");
+                    let overhead = pad_x * 2.0
+                        + if has_thumb { 16.0 + gap } else { 0.0 }
+                        + if removable { close_w + gap } else { 0.0 };
+                    let text_max = (max_width - overhead).max(24.0);
+                    let resp = egui::Frame::NONE
+                        .fill(fill)
+                        .corner_radius(rounding)
+                        .inner_margin(egui::Margin::symmetric(pad_x as i8, pad_y))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                paint_attachment_thumb(ui, chip.tex_id, chip.attachment);
+                                ui.scope(|ui| {
+                                    ui.set_max_width(text_max);
+                                    ui.add(Text::caption(&chip.short).muted().truncate());
+                                });
+                                if removable {
+                                    let close = ui.add(
+                                        Button::icon_only(BuiltinIcon::Close, "Remove attachment")
+                                            .ghost(),
+                                    );
+                                    if close.clicked() {
+                                        removed = Some(idx);
+                                    }
+                                }
+                            });
+                        });
+                    attachment_hover_preview(
+                        &resp.response,
+                        chip.tex_id,
+                        chip.attachment,
+                        &chip.tooltip,
+                    );
+                }
+            });
+        }
+    });
+
+    removed
 }
 
 /// Small 16x16 rounded inline thumbnail preview inside an attachment chip.
@@ -1725,11 +2005,41 @@ fn transcript_row_response(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Indented detail lines under a row. egui's indent draws the rail.
-fn detail_block(ui: &mut egui::Ui, index: usize, add: impl FnOnce(&mut egui::Ui)) {
-    ui.indent(("celeste-detail", index), |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        add(ui);
+/// Lay out the body at full size so wrapped text and nested scroll areas stay
+/// stable. Only the clip and the amount of space reserved in the parent change.
+fn reveal(ui: &mut egui::Ui, id: egui::Id, progress: f32, add: impl FnOnce(&mut egui::Ui)) {
+    if progress <= 0.0 {
+        return;
+    }
+    let mut body = ui.new_child(egui::UiBuilder::new().id_salt(id));
+    let key = id.with("height");
+    if progress < 1.0 {
+        let height = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+        let mut clip = body.clip_rect();
+        clip.max.y = clip.bottom().min(body.cursor().top() + height * progress);
+        body.set_clip_rect(clip);
+        body.multiply_opacity(progress.sqrt());
+    }
+    add(&mut body);
+    let mut rect = body.min_rect();
+    ui.ctx().data_mut(|d| d.insert_temp(key, rect.height()));
+    rect.max.y = rect.top() + rect.height() * progress;
+    ui.advance_cursor_after_rect(rect);
+}
+
+fn detail_block(ui: &mut egui::Ui, index: usize, expanded: bool, add: impl FnOnce(&mut egui::Ui)) {
+    let id = ui.id().with(("celeste-detail", index));
+    let progress = bedtime::ui::animate_expansion(
+        ui.ctx(),
+        id.with("open"),
+        expanded,
+        bedtime::ui::MotionPolicy::of(ui),
+    );
+    reveal(ui, id, progress, |ui| {
+        ui.indent(id, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            add(ui);
+        });
     });
 }
 
@@ -1809,8 +2119,8 @@ fn draw_worker_report(
     if clicked {
         report.expanded = !report.expanded;
     }
-    if report.expanded && !report.body.trim().is_empty() {
-        detail_block(ui, index, |ui| {
+    if !report.body.trim().is_empty() {
+        detail_block(ui, index, report.expanded, |ui| {
             let view = report
                 .view
                 .get_or_insert_with(|| transcript_markdown(&report.body));
@@ -1855,8 +2165,8 @@ fn draw_reasoning(
     if clicked {
         row.expanded = !row.expanded;
     }
-    if row.expanded && !row.text.trim().is_empty() {
-        detail_block(ui, index, |ui| {
+    if !row.text.trim().is_empty() {
+        detail_block(ui, index, row.expanded, |ui| {
             let long = row.text.lines().count() > 12;
             let body = |ui: &mut egui::Ui| {
                 detail_text(ui, row.text.trim(), colors.dim);
@@ -1895,8 +2205,9 @@ fn draw_tool(
         ToolState::Done => colors.mint,
         ToolState::Failed => colors.rose,
     };
-    let preview = if tool.expanded { None } else { tool.preview() };
-    let clicked = transcript_row(ui, index, true, |ui| {
+    let expanded_read = tool.expanded && matches!(tool.name.as_str(), "read" | "view_image");
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
         match state {
             ToolState::Running => {
                 let color = theme::color(context.theme.palette.terminal[6]);
@@ -1911,17 +2222,60 @@ fn draw_tool(
             }
         }
         ui.add(Text::new(&action).color(colors.accent).strong());
-        if let Some(preview) = &preview {
+        if matches!(tool.name.as_str(), "read" | "view_image" | "write" | "edit") {
+            let result = tool.result.as_ref();
+            let path = tool
+                .target_path()
+                .map(PathBuf::from)
+                .or_else(|| result?.output.diff.as_ref().map(|diff| diff.path.clone()))
+                .or_else(|| result?.output.written.first().cloned());
+            if let Some(path) = path {
+                let open = super::tools::file_action(ui, relative_display(cwd, &path), &colors);
+                if open.clicked() {
+                    let line = if tool.name == "read" {
+                        result.and_then(|r| super::tools::read_start(&r.output.text))
+                    } else {
+                        result.and_then(|r| r.output.diff.as_ref()).map(|diff| {
+                            (diff
+                                .before
+                                .lines()
+                                .zip(diff.after.lines())
+                                .take_while(|(a, b)| a == b)
+                                .count()
+                                + 1) as u32
+                        })
+                    };
+                    intents.push(ChatIntent::OpenFile { path, line });
+                }
+                if expanded_read
+                    && let Some(note) = result.and_then(|r| r.output.annotation.as_ref())
+                {
+                    ui.add(Text::caption(note).color(colors.dim).truncate());
+                }
+                return Some(open.rect.left());
+            }
+        }
+        if let Some(preview) = tool.preview() {
             ui.add(Text::new(preview).color(colors.secondary).truncate());
         }
+        None
     });
-    if clicked {
+    let mut toggle = row.response.rect;
+    if let Some(left) = row.inner {
+        toggle.max.x = left;
+    }
+    if ui
+        .interact(
+            toggle,
+            ui.id().with(("celeste-row", index)),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
         tool.expanded = !tool.expanded;
     }
-    if !tool.expanded {
-        return;
-    }
-    detail_block(ui, index, |ui| {
+    detail_block(ui, index, tool.expanded, |ui| {
         super::tools::draw_details(ui, context, index, tool, cwd, intents);
     });
 }
@@ -1975,10 +2329,7 @@ fn draw_compaction(
     if clicked {
         row.expanded = !row.expanded;
     }
-    if !row.expanded {
-        return;
-    }
-    detail_block(ui, index, |ui| {
+    detail_block(ui, index, row.expanded, |ui| {
         if let Some(instructions) = &row.instructions {
             detail_text(ui, instructions, colors.dim);
         }
@@ -2220,102 +2571,114 @@ fn compact_json(value: &serde_json::Value) -> String {
     }
 }
 
-fn draw_workers_dock(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
-    let instances = state.instances.clone();
+fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
+    let instances = &state.instances;
     let running = state.running_subagents;
     let idle = instances.len().saturating_sub(running);
     let waiting = state.waiting_for_subagents;
     let mut stop: Option<String> = None;
     let mut close = false;
 
-    Card::new().fill_width().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(Button::icon_only(BuiltinIcon::Close, "Close workers").ghost())
-                    .clicked()
-                {
-                    close = true;
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(Text::new("Workers").strong());
-                    ui.add(
-                        Text::caption(format!("{running} running · {idle} idle"))
-                            .tone(Tone::Accent),
-                    );
-                    if waiting {
-                        ui.add(Text::caption("· waiting").muted());
+    let ctx = ui.ctx();
+    let response = egui::Modal::new(egui::Id::new((panel, "celeste-workers")))
+        .frame(theme::dialog_frame(&ctx.global_style()))
+        .show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 52.0).clamp(160.0, 580.0));
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(Button::icon_only(BuiltinIcon::Close, "Close workers").ghost())
+                        .clicked()
+                    {
+                        close = true;
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(Text::heading("Workers"));
+                        ui.add(
+                            Text::caption(format!("{running} running · {idle} idle"))
+                                .tone(Tone::Accent),
+                        );
+                        if waiting {
+                            ui.add(Text::caption("· waiting").muted());
+                        }
+                    });
                 });
             });
-        });
 
-        ui.add_space(Space::Xs.px(ui));
-        if instances.is_empty() {
-            ui.add(
-                Text::caption(
-                    "No workers. Choose a Worker model in the header to enable delegation.",
-                )
-                .muted()
-                .wrap(),
-            );
-        } else {
-            egui::ScrollArea::vertical()
-                .id_salt((panel, "celeste-workers-list"))
-                .max_height(180.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    for instance in &instances {
-                        let task = one_line(&instance.task).unwrap_or_default();
-                        let detail = if instance.model.is_empty() {
-                            task
-                        } else {
-                            format!("{} · {task}", instance.model)
-                        };
-                        ui.horizontal(|ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.add(Button::new("Stop").danger()).clicked() {
-                                        stop = Some(instance.id.clone());
-                                    }
-                                    if instance.queued > 0 {
-                                        ui.add(
-                                            Text::caption(format!("{} queued", instance.queued))
-                                                .muted(),
-                                        );
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            if instance.running {
-                                                ui.add(Spinner::new());
-                                            }
+            ui.add_space(Space::Xs.px(ui));
+            if instances.is_empty() {
+                ui.add(
+                    Text::caption(if state.options.worker.is_some() {
+                        "No workers yet. Delegated tasks will appear here."
+                    } else {
+                        "Choose a worker model to enable delegation."
+                    })
+                    .muted()
+                    .wrap(),
+                );
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt((panel, "celeste-workers-list"))
+                    .max_height((ctx.content_rect().height() * 0.6).min(420.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        for instance in instances {
+                            let task = one_line(&instance.task).unwrap_or_default();
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.add(Button::new("Stop").danger()).clicked() {
+                                            stop = Some(instance.id.clone());
+                                        }
+                                        if instance.queued > 0 {
                                             ui.add(
-                                                Text::new(format!(
-                                                    "{} · {}",
-                                                    instance.id, instance.role
+                                                Text::caption(format!(
+                                                    "{} queued",
+                                                    instance.queued
                                                 ))
-                                                .strong(),
+                                                .muted(),
                                             );
-                                            if !detail.is_empty() {
-                                                ui.add(Text::caption(detail).muted().truncate());
-                                            }
-                                        },
-                                    );
-                                },
-                            );
-                        });
-                    }
-                });
-        }
-    });
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                if instance.running {
+                                                    ui.add(Spinner::new());
+                                                }
+                                                ui.add(
+                                                    Text::new(format!(
+                                                        "{} · {}",
+                                                        instance.id, instance.role
+                                                    ))
+                                                    .strong(),
+                                                );
+                                                let model = ui.add(
+                                                    Text::caption(short_name(&instance.model))
+                                                        .muted()
+                                                        .truncate(),
+                                                );
+                                                (&model).tip(instance.model.as_str());
+                                            },
+                                        );
+                                    },
+                                );
+                            });
+                            if !task.is_empty() {
+                                let summary = ui.add(Text::caption(task).truncate());
+                                (&summary).tip(instance.task.as_str());
+                            }
+                        }
+                    });
+            }
+        });
 
     if let Some(id) = stop {
         state.intents.push(ChatIntent::StopWorker(id));
     }
-    if close {
+    if close || response.should_close() {
         state.workers_open = false;
     }
 }
@@ -3016,7 +3379,6 @@ fn submit(world: &mut World, panel: Entity, thread: ThreadId, token: u64, steer:
                 state.input.clear();
                 state.attachments.clear();
                 state.retryable = false;
-                state.scroll_to_bottom = true;
             }
             (message, busy, compacting, state.attached)
         })
@@ -3069,6 +3431,28 @@ pub(crate) fn notify_panel(world: &mut World, thread: ThreadId, text: impl Into<
 #[cfg(test)]
 mod tests {
     use super::{ToolState, split_line, tool_symbol};
+
+    #[test]
+    fn chip_rows_wrap_without_overflow() {
+        use super::pack_chip_rows;
+        assert_eq!(
+            pack_chip_rows(&[60.0, 60.0, 60.0], 130.0, 6.0),
+            vec![0..2, 2..3]
+        );
+        assert_eq!(pack_chip_rows(&[200.0, 40.0], 120.0, 6.0), vec![0..1, 1..2]);
+        assert!(pack_chip_rows(&[], 120.0, 6.0).is_empty());
+    }
+
+    #[test]
+    fn message_navigation_skips_work_and_clamps_at_both_ends() {
+        use super::message_target;
+        let rows = [(0, 0.0, 30.0), (5, 90.0, 140.0), (9, 180.0, 200.0)];
+        assert_eq!(message_target(&rows, None, 75.0, -1), 0);
+        assert_eq!(message_target(&rows, None, 75.0, 1), 1);
+        assert_eq!(message_target(&rows, Some(1), 75.0, 1), 2);
+        assert_eq!(message_target(&rows, Some(2), 75.0, 1), 2);
+        assert_eq!(message_target(&rows, Some(0), 75.0, -1), 0);
+    }
 
     #[test]
     fn links_can_name_a_line_or_a_column() {

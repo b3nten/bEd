@@ -24,7 +24,7 @@ pub struct BedWindowPlugin;
 
 impl Plugin for BedWindowPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<titlebar::MenuIcon>()
+        app.init_resource::<titlebar::TitlebarIcons>()
             .register_setting::<titlebar::WindowMenu>()
             .register_setting::<titlebar::CompactMenu>()
             .add_systems(Startup, setup)

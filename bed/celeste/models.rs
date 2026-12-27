@@ -6,8 +6,8 @@
 //! server; the panel sends the chosen [`ModelConfig`] (or favourite change) as
 //! an intent.
 use bedtime::ui::{
-    BuiltinIcon, Button, Row, Space, Spinner, Text, TextField, Tip as _, Tone, UiContext, egui,
-    theme,
+    BuiltinIcon, Button, Control, MenuItem, Row, Space, Spinner, Text, TextField, Tip as _, Tone,
+    UiContext, egui, theme,
 };
 use bevy::prelude::Entity;
 use celeste_client::{ModelConfig, ProviderInfo};
@@ -56,6 +56,7 @@ pub struct ModelPicker {
     pub entries: Vec<ModelEntry>,
     pub version: u64,
     pub focus_search: bool,
+    selected: usize,
     pub budget: Option<BudgetPrompt>,
 }
 
@@ -73,6 +74,7 @@ impl ModelPicker {
             entries: entries(worker, current, providers, favourites),
             version,
             focus_search: true,
+            selected: 0,
             budget: None,
         }
     }
@@ -274,7 +276,7 @@ pub struct PickerView<'a> {
 /// Draw the picker as a modal over the panel.
 pub fn draw(
     ui: &mut egui::Ui,
-    _context: &UiContext<'_>,
+    context: &UiContext<'_>,
     picker: &mut ModelPicker,
     view: PickerView<'_>,
 ) -> Option<PickerOutcome> {
@@ -298,22 +300,50 @@ pub fn draw(
     let response = egui::Modal::new(egui::Id::new((panel, "celeste-model-picker")))
         .frame(frame)
         .show(&ctx, |ui| {
-            ui.set_width(560.0);
-            ui.add(Text::heading(title));
+            let viewport = ctx.content_rect().size();
+            ui.set_width((viewport.x - 52.0).clamp(160.0, 580.0));
+            ui.horizontal(|ui| {
+                ui.add(Text::heading(title));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(Button::icon_only(BuiltinIcon::Close, "Close picker").ghost())
+                        .clicked()
+                    {
+                        outcome = Some(PickerOutcome::Cancelled);
+                    }
+                    if picker.worker && ui.add(Button::new("Disable workers").ghost()).clicked() {
+                        outcome = Some(PickerOutcome::Chosen(None));
+                    }
+                });
+            });
             ui.add_space(Space::Xs.px(ui));
             let search_id = egui::Id::new((panel, "celeste-model-search"));
-            if picker.focus_search {
-                ui.memory_mut(|memory| memory.request_focus(search_id));
-                picker.focus_search = false;
+            let opening = picker.focus_search && !ui.is_sizing_pass();
+            let mut step = 0isize;
+            let mut cycle = 0;
+            let mut choose = false;
+            if ui.memory(|m| m.has_focus(search_id)) && picker.budget.is_none() {
+                ui.input_mut(|i| {
+                    use egui::{Key, Modifiers};
+                    step = i.consume_key(Modifiers::NONE, Key::ArrowDown) as isize
+                        - i.consume_key(Modifiers::NONE, Key::ArrowUp) as isize;
+                    cycle = i.consume_key(Modifiers::ALT, Key::ArrowRight) as isize
+                        - i.consume_key(Modifiers::ALT, Key::ArrowLeft) as isize;
+                    choose = i.consume_key(Modifiers::NONE, Key::Enter);
+                });
             }
-            ui.add(
+            let search = ui.add(
                 TextField::new(&mut picker.query)
                     .id(search_id)
-                    .hint("Search models, or type provider:model")
+                    .hint("Search models or enter provider:model")
                     .icon(BuiltinIcon::Search)
                     .fill_width(),
             );
-            ui.add_space(Space::Sm.px(ui));
+            if opening {
+                search.request_focus();
+                picker.focus_search = false;
+            }
+            ui.add_space(Space::Xs.px(ui));
             if view.catalog.is_none() {
                 Row::new().show(ui, |ui| {
                     ui.add(Spinner::new());
@@ -322,96 +352,187 @@ pub fn draw(
                 return;
             }
             let shown = picker.filtered();
+            let manual = picker.manual();
+            let count = shown.len() + usize::from(manual.is_some());
+            if opening || search.changed() {
+                picker.selected = if picker.query.is_empty() {
+                    shown
+                        .iter()
+                        .position(|&index| picker.entries[index].current)
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+            }
+            picker.selected =
+                (picker.selected.saturating_add_signed(step)).min(count.saturating_sub(1));
+            let row_height = Control::height(ui) * 2.0;
+            let row_gap = 2.0;
+            let available_height = (viewport.y
+                - if picker.budget.is_some() {
+                    245.0
+                } else {
+                    170.0
+                })
+            .max(row_height);
+            let rows = ((available_height + row_gap) / (row_height + row_gap))
+                .floor()
+                .min(8.0);
+            let max_height = rows * (row_height + row_gap) - row_gap;
             egui::ScrollArea::vertical()
                 .id_salt((panel, "celeste-model-list"))
-                .max_height(340.0)
-                .auto_shrink([false, true])
+                .max_height(max_height)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    if picker.worker {
-                        Row::new().gap(Space::Xs).show(ui, |ui| {
-                            if ui.add(Button::new("None").ghost()).clicked() {
-                                outcome = Some(PickerOutcome::Chosen(None));
-                            }
-                            ui.add(Text::caption("Disable workers").muted());
-                        });
-                    }
-                    if shown.is_empty() {
+                    ui.spacing_mut().item_spacing.y = row_gap;
+                    if count == 0 {
                         ui.add(Text::caption("No matching models.").muted());
                     }
-                    let mut budget_for = None;
-                    for index in shown {
+                    for (position, index) in shown.into_iter().enumerate() {
                         let entry = &mut picker.entries[index];
-                        ui.push_id(("celeste-model-entry", index), |ui| {
-                            Row::new().gap(Space::Xs).show(ui, |ui| {
-                                let name = short_name(&entry.config.model).to_owned();
-                                let button = Button::new(&name).ghost().selected(entry.current);
-                                if ui.add(button).clicked() {
-                                    outcome =
-                                        Some(PickerOutcome::Chosen(Some(entry.config.clone())));
-                                }
+                        let selected = picker.selected == position;
+                        if selected && cycle != 0 {
+                            entry.cycle(cycle);
+                        }
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), row_height),
+                            egui::Sense::hover(),
+                        );
+                        if selected && (opening || step != 0 || search.changed()) {
+                            ui.scroll_to_rect(rect, None);
+                        }
+                        if selected && choose {
+                            outcome = Some(PickerOutcome::Chosen(Some(entry.config.clone())));
+                        }
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
+                        let id = ui.id().with(("model", index));
+                        let palette = &context.theme.palette;
+                        let accent = theme::color(palette.accent);
+                        let split =
+                            rect.right() - (Control::font(ui) * 11.0).min(rect.width() * 0.48);
+                        let mut left = rect;
+                        left.max.x = split;
+                        let row = ui
+                            .interact(left, id, egui::Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if row.clicked() {
+                            outcome = Some(PickerOutcome::Chosen(Some(entry.config.clone())));
+                        }
+                        (&row).tip(format!(
+                            "{}:{}\n{}",
+                            entry.config.provider, entry.config.model, entry.hint
+                        ));
+                        if selected || row.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                context.metrics.rounding,
+                                accent.gamma_multiply(if row.hovered() { 0.14 } else { 0.08 }),
+                            );
+                        }
+                        if entry.current {
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(
+                                    rect.min + egui::vec2(0.0, 5.0),
+                                    egui::vec2(2.5, rect.height() - 10.0),
+                                ),
+                                1.0,
+                                accent,
+                            );
+                        }
+                        let label_rect = left.shrink2(egui::vec2(9.0, 0.0));
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .id_salt(id)
+                                .max_rect(label_rect)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                            |ui| {
+                                ui.set_clip_rect(ui.clip_rect().intersect(label_rect));
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.add_space(Space::Xs.px(ui));
+                                let mut name =
+                                    Text::new(short_name(&entry.config.model)).truncate();
                                 if entry.current {
-                                    ui.add(Text::caption("current").tone(Tone::Accent));
+                                    name = name.tone(Tone::Accent).strong();
                                 }
+                                ui.add(name);
                                 ui.add(Text::caption(&entry.hint).muted().truncate());
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let star = if entry.favourite { "★" } else { "☆" };
-                                        let star_button = ui.add(Button::new(star).ghost());
-                                        (&star_button).tip(if entry.favourite {
-                                            "Remove favourite"
-                                        } else {
-                                            "Add favourite"
-                                        });
-                                        if star_button.clicked() {
-                                            outcome = Some(PickerOutcome::Favourite {
-                                                config: entry.config.clone(),
-                                                favourite: !entry.favourite,
-                                            });
-                                        }
-                                        if ui.add(Button::new("›").ghost()).clicked() {
-                                            entry.cycle(1);
-                                        }
-                                        ui.add(
-                                            Text::caption(reasoning_label(entry.config.reasoning))
-                                                .muted(),
-                                        );
-                                        if ui.add(Button::new("‹").ghost()).clicked() {
-                                            entry.cycle(-1);
-                                        }
-                                        if entry.budget
-                                            && ui.add(Button::new("Budget…").ghost()).clicked()
-                                        {
-                                            budget_for = Some(index);
-                                        }
-                                    },
+                            },
+                        );
+                        let mut right = rect;
+                        right.min.x = split;
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .id_salt(id.with("options"))
+                                .max_rect(right)
+                                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                            |ui| {
+                                ui.set_clip_rect(ui.clip_rect().intersect(right));
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                let star = ui.add(
+                                    Button::new(if entry.favourite { "★" } else { "☆" }).ghost(),
                                 );
-                            });
-                        });
+                                (&star).tip(if entry.favourite {
+                                    "Remove favourite"
+                                } else {
+                                    "Add favourite"
+                                });
+                                if star.clicked() {
+                                    outcome = Some(PickerOutcome::Favourite {
+                                        config: entry.config.clone(),
+                                        favourite: !entry.favourite,
+                                    });
+                                }
+                                if entry.levels.len() > 1 || entry.budget {
+                                    let label = reasoning_label(entry.config.reasoning);
+                                    let button = ui.add(Button::new(format!("{label} ▾")).ghost());
+                                    (&button).tip("Reasoning level");
+                                    egui::Popup::menu(&button).style(theme::menu_style).show(
+                                        |ui| {
+                                            for level in &entry.levels {
+                                                if ui
+                                                    .add(
+                                                        MenuItem::new(reasoning_label(*level))
+                                                            .checked(
+                                                                *level == entry.config.reasoning,
+                                                            ),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    entry.config.reasoning = *level;
+                                                    picker.selected = position;
+                                                }
+                                            }
+                                            if entry.budget
+                                                && ui.add(MenuItem::new("Token budget…")).clicked()
+                                            {
+                                                picker.budget = Some(BudgetPrompt {
+                                                    entry: index,
+                                                    text: String::new(),
+                                                    error: None,
+                                                });
+                                            }
+                                        },
+                                    );
+                                }
+                            },
+                        );
                     }
-                    if let Some(index) = budget_for {
-                        picker.budget = Some(BudgetPrompt {
-                            entry: index,
-                            text: String::new(),
-                            error: None,
-                        });
-                    }
-                    if let Some(config) = picker.manual() {
-                        Row::new().gap(Space::Xs).show(ui, |ui| {
-                            if ui
-                                .add(
-                                    Button::new(format!(
-                                        "Use {}:{}",
-                                        config.provider, config.model
-                                    ))
-                                    .ghost(),
-                                )
-                                .clicked()
-                            {
-                                outcome = Some(PickerOutcome::Chosen(Some(config)));
-                            }
-                            ui.add(Text::caption("Manual model ID").muted());
-                        });
+                    if let Some(config) = manual {
+                        let selected = picker.selected == count - 1;
+                        let button = ui.add(
+                            Text::new(format!("Use {}:{}", config.provider, config.model))
+                                .tone(Tone::Accent)
+                                .truncate()
+                                .clickable(),
+                        );
+                        if selected && (opening || step != 0 || search.changed()) {
+                            button.scroll_to_me(None);
+                        }
+                        if button.clicked() || (selected && choose) {
+                            outcome = Some(PickerOutcome::Chosen(Some(config)));
+                        }
                     }
                 });
             ui.add_space(Space::Sm.px(ui));
@@ -462,18 +583,11 @@ pub fn draw(
             if close_budget {
                 picker.budget = None;
             }
-            ui.add_space(Space::Sm.px(ui));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(Button::new("Cancel")).clicked() {
-                    outcome = Some(PickerOutcome::Cancelled);
-                }
-                ui.add(
-                    Text::caption(
-                        "Choose a model to apply it. ‹ › changes reasoning; ☆ saves a favourite.",
-                    )
-                    .muted(),
-                );
-            });
+            ui.add(
+                Text::caption("↑↓ Navigate    Enter Apply    Alt+←→ Reasoning    Esc Close")
+                    .muted()
+                    .truncate(),
+            );
         });
     if response.should_close() && outcome.is_none() {
         outcome = Some(PickerOutcome::Cancelled);
