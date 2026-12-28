@@ -139,72 +139,11 @@ pub struct WorkerReport {
 
 impl WorkerReport {
     pub fn from_notice(notice: &CoreNotice) -> Self {
-        let raw_title = notice
-            .title
-            .as_deref()
-            .map(|title| title.strip_prefix("Subagent ").unwrap_or(title));
-        let child = notice
-            .meta
-            .get("child")
-            .and_then(serde_json::Value::as_str)
-            .filter(|name| !name.is_empty())
-            .or_else(|| {
-                let title = raw_title?;
-                if title == "awaiting answer" {
-                    return None;
-                }
-                title
-                    .split_once(" · ")
-                    .or_else(|| title.split_once(" asks"))
-                    .or_else(|| title.split_once(" stopped"))
-                    .or_else(|| title.split_once(" failed"))
-                    .map(|(name, _)| name)
-                    .filter(|name| !name.is_empty())
-            });
-        let role = notice
-            .meta
-            .get("role")
-            .and_then(serde_json::Value::as_str)
-            .filter(|role| !role.is_empty() && *role != "worker");
-        let label = match notice.kind.as_str() {
-            "subagent.question" => match child {
-                Some(child) => format!("{child} asks"),
-                None => "Worker asks".into(),
-            },
-            "subagent.waiting" => match child {
-                Some(child) => format!("{child} awaiting answer"),
-                None => "Awaiting answer".into(),
-            },
-            "subagent.error" => {
-                let stopped = raw_title.is_some_and(|t| t.contains("stopped"));
-                match (child, stopped) {
-                    (Some(child), true) => format!("{child} stopped"),
-                    (Some(child), false) => format!("{child} failed"),
-                    (None, true) => "Worker stopped".into(),
-                    (None, false) => "Worker failed".into(),
-                }
-            }
-            "subagent.report" => match (child, role) {
-                (Some(child), Some(role)) => format!("{child} · {role}"),
-                (Some(child), None) => child.to_owned(),
-                (None, _) => raw_title.unwrap_or("Worker").to_owned(),
-            },
-            _ => raw_title.unwrap_or("Notice").to_owned(),
-        };
-        // Never fold a request for input or an error into routine activity.
-        let expanded = matches!(
-            notice.kind.as_str(),
-            "subagent.question" | "subagent.error" | "subagent.waiting"
-        ) || raw_title.is_some_and(|title| {
-            title.contains(" asks (")
-                || title == "awaiting answer"
-                || title.ends_with(" failed")
-                || title.ends_with("stopped at the round limit")
-        });
+        let display = celeste_client::display::NoticeDisplay::from_notice(notice);
         Self {
-            label,
-            body: notice.body.trim().to_owned(),
-            initially_expanded: expanded,
+            label: display.label,
+            body: display.body,
+            initially_expanded: display.expanded_by_default,
         }
     }
 }
@@ -1128,29 +1067,12 @@ pub fn one_line(text: &str) -> Option<String> {
 
 /// The display name for a tool call, folding worker coordination into verbs.
 pub fn tool_action(name: &str) -> &str {
-    match name {
-        "spawn_agent" | "spawn_worker" => "delegate",
-        "send_agent" | "send_worker" => "follow_up",
-        "wait_agent" | "wait_worker" => "wait_for",
-        "close_agent" | "close_worker" => "close",
-        "list_agents" | "list_workers" => "workers",
-        "inspect_agent" | "inspect_worker" => "inspect",
-        other => other,
-    }
+    celeste_client::display::tool_action(name)
 }
 
 /// Coordination calls are hidden when they succeeded; a failure stays visible.
 pub fn hidden_tool(name: &str, failed: bool) -> bool {
-    !failed
-        && matches!(
-            name,
-            "list_agents"
-                | "list_workers"
-                | "inspect_agent"
-                | "inspect_worker"
-                | "wait_agent"
-                | "wait_worker"
-        )
+    celeste_client::display::hidden_tool(name, failed)
 }
 
 #[cfg(test)]
