@@ -23,11 +23,9 @@ use bevy::{
         fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin},
         tonemapping::{DebandDither, Tonemapping},
     },
+    image::ImageSampler,
     prelude::*,
-    render::{
-        RenderApp, extract_component::ExtractComponent, render_resource::Extent3d,
-        render_resource::ShaderType,
-    },
+    render::{RenderApp, extract_component::ExtractComponent, render_resource::ShaderType},
     shader::ShaderRef,
 };
 use bevy_egui::{EguiTextureHandle, EguiUserTextures};
@@ -102,6 +100,8 @@ fn color_row(
 const CELL: Vec2 = Vec2::new(64.0, 46.0);
 /// How far above the cell's bottom edge the ground is.
 const GROUND: f32 = 3.0;
+/// Model units per sprite pixel, including the outline below the paws.
+const TEXEL: f32 = 0.5;
 /// Window points per model unit.
 const SCALE: f32 = 4.6;
 /// The camera looks a little down on the cat.
@@ -117,24 +117,22 @@ impl Plugin for CatPlugin {
             .add_systems(Update, (attach, update).chain());
         // Headless apps (tests) have no renderer.
         if app.get_sub_app(RenderApp).is_some() {
-            embedded_asset!(app, "premultiply.wesl");
-            app.add_plugins(FullscreenMaterialPlugin::<Premultiply>::default());
+            embedded_asset!(app, "sprite.wesl");
+            app.add_plugins(FullscreenMaterialPlugin::<SpritePass>::default());
         }
     }
 }
 
-/// On the cat's camera: its image is left premultiplied the way egui paints
-/// it, so a partly covered pixel (a whisker's edge) isn't drawn too light.
-/// See `premultiply.wesl`.
+/// Ink the silhouette and reduce the lit model to sprite colours.
 #[derive(Component, ExtractComponent, Clone, Copy, Default, ShaderType)]
 #[extract_app(RenderApp)]
-struct Premultiply {
+struct SpritePass {
     unused: f32,
 }
 
-impl FullscreenMaterial for Premultiply {
+impl FullscreenMaterial for SpritePass {
     fn fragment_shader() -> ShaderRef {
-        AssetPath::from_path_buf(embedded_path!("premultiply.wesl"))
+        AssetPath::from_path_buf(embedded_path!("sprite.wesl"))
             .with_source("embedded")
             .into()
     }
@@ -162,8 +160,6 @@ pub struct Companion {
 
 #[derive(Default, Clone, Copy)]
 struct Seen {
-    /// The image's size in pixels, for its size in points.
-    pixels: UVec2,
     senses: Senses,
     /// Animations are off (`MotionPolicy`): the cat keeps still.
     still: bool,
@@ -182,9 +178,10 @@ struct Stage {
 impl Stage {
     fn spawn(world: &mut World, model: &Model, grid: UVec2) -> Self {
         let layers = bedtime_ui::free_layer(world);
-        let image = world
-            .resource_mut::<Assets<Image>>()
-            .add(viewport_image(UVec2::new(8, 8)));
+        // Two texels per model unit: about 40 pixels tall, even on Retina.
+        let mut sprite = viewport_image((CELL / TEXEL).as_uvec2() * grid);
+        sprite.sampler = ImageSampler::nearest();
+        let image = world.resource_mut::<Assets<Image>>().add(sprite);
         let root = world
             .spawn((Transform::IDENTITY, Visibility::Inherited, layers.clone()))
             .id();
@@ -203,7 +200,7 @@ impl Stage {
             Msaa::Sample4,
             Tonemapping::None,
             DebandDither::Disabled,
-            Premultiply::default(),
+            SpritePass::default(),
             AmbientLight {
                 brightness: 900.0,
                 ..default()
@@ -482,19 +479,6 @@ fn update(world: &mut World) {
             };
             Stage::spawn(world, model, grid)
         });
-        // The image, at the size it is drawn.
-        let pixels = cat.seen.pixels.max(UVec2::splat(8));
-        let mut images = world.resource_mut::<Assets<Image>>();
-        if images
-            .get(&stage.image)
-            .is_some_and(|image| image.size() != pixels)
-        {
-            images.get_mut(&stage.image).unwrap().resize(Extent3d {
-                width: pixels.x,
-                height: pixels.y,
-                depth_or_array_layers: 1,
-            });
-        }
         let shown = match &sheet_name {
             Some(name) => sheet(model, name),
             None => {
@@ -522,7 +506,9 @@ fn update(world: &mut World) {
                 }]
             }
         };
-        for (index, (rig, shown)) in stage.rigs.iter().zip(&shown).enumerate() {
+        for (index, (rig, mut shown)) in stage.rigs.iter().zip(shown).enumerate() {
+            // Give the face a few more pixels without changing the animations.
+            shown.pose.0[model.bones.head].scale *= 1.25;
             let globals = model.globals(&shown.pose);
             let turn = Quat::from_rotation_y(shown.facing);
             let [(low, _), body] = model.extent(&globals, turn);
@@ -572,9 +558,6 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     let painter = ctx.layer_painter(layer);
     let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     if sheet {
-        let pixels = window.size() * ctx.pixels_per_point();
-        world.resource_mut::<Companion>().seen.pixels =
-            UVec2::new(pixels.x.ceil() as u32, pixels.y.ceil() as u32);
         let texture = world
             .resource_mut::<EguiUserTextures>()
             .add_image(EguiTextureHandle::Weak(image));
@@ -584,8 +567,6 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
         return;
     }
     let size = egui::vec2(CELL.x, CELL.y) * SCALE;
-    let pixels = size * ctx.pixels_per_point();
-    let pixels = UVec2::new(pixels.x.ceil() as u32, pixels.y.ceil() as u32);
     let ground = window.bottom();
     let to_cat = |at: egui::Pos2| Vec2::new(at.x - window.left(), ground - at.y);
     let from_cat = |at: Vec2| egui::pos2(window.left() + at.x, ground - at.y);
@@ -599,17 +580,13 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     let still = !context.motion.enabled;
     let Some(mind) = &cat.mind else {
         let seen = &mut world.resource_mut::<Companion>().seen;
-        *seen = Seen {
-            pixels,
-            senses,
-            still,
-        };
+        *seen = Seen { senses, still };
         ctx.request_repaint();
         return;
     };
     let at = Vec2::new(mind.x, mind.lift);
     let rect = egui::Rect::from_min_size(
-        from_cat(at) + egui::vec2(-size.x / 2.0, GROUND * SCALE - size.y),
+        from_cat(at) + egui::vec2(-size.x / 2.0, (GROUND - TEXEL) * SCALE - size.y),
         size,
     );
     let body = egui::Rect::from_min_max(
@@ -692,11 +669,7 @@ fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
             }
         }
     }
-    world.resource_mut::<Companion>().seen = Seen {
-        pixels,
-        senses,
-        still,
-    };
+    world.resource_mut::<Companion>().seen = Seen { senses, still };
     if !still {
         ctx.request_repaint_after(frame);
     }

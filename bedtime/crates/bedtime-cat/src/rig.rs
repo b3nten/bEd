@@ -509,6 +509,14 @@ impl Model {
                         .resource_mut::<Assets<StandardMaterial>>()
                         .add(StandardMaterial {
                             base_color: if whisker { WHISKER } else { Color::WHITE },
+                            // Keep the tiny irises gold even on the unlit side.
+                            emissive_texture: (source.name() == Some("eyes"))
+                                .then(|| texture.clone()),
+                            emissive: if source.name() == Some("eyes") {
+                                LinearRgba::rgb(4.0, 2.5, 1.0)
+                            } else {
+                                LinearRgba::BLACK
+                            },
                             base_color_texture: Some(texture),
                             alpha_mode: if whisker {
                                 AlphaMode::Blend
