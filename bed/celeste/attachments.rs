@@ -1,6 +1,6 @@
 //! Images waiting to be sent with a prompt: prepared the same way the Celeste
 //! CLI prepares them, from the clipboard or from dropped/picked files.
-use celeste_core::{Attachment, Message, Part, Role};
+use celeste_core::{Attachment, Message, UserPart};
 use std::path::Path;
 
 /// One prepared attachment in the composer.
@@ -45,17 +45,17 @@ pub fn message(text: &str, attachments: &[PendingAttachment]) -> Option<Message>
     let text = text.trim();
     let mut parts = Vec::new();
     if !text.is_empty() {
-        parts.push(Part::Text {
+        parts.push(UserPart::Text {
             text: text.to_owned(),
         });
     }
     for attachment in attachments {
-        parts.push(Part::Attachment(attachment.attachment.clone()));
+        parts.push(UserPart::Attachment(attachment.attachment.clone()));
     }
     if parts.is_empty() {
         return None;
     }
-    let message = Message::new(Role::User, parts);
+    let message = Message::user_parts(parts);
     message.is_user_input().then_some(message)
 }
 
@@ -75,11 +75,13 @@ mod tests {
         };
         let built = message("  hello  ", std::slice::from_ref(&attachment)).unwrap();
         assert_eq!(built.text(), "hello");
+        let Message::User { parts } = &built else {
+            panic!("expected user message");
+        };
         assert_eq!(
-            built
-                .parts
+            parts
                 .iter()
-                .filter(|part| matches!(part, Part::Attachment(_)))
+                .filter(|part| matches!(part, UserPart::Attachment(_)))
                 .count(),
             1
         );

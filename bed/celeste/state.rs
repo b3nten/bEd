@@ -11,7 +11,10 @@ use celeste_client::{
     SessionInfo, SessionOptions, StatusId, StatusRecord, StatusReport, SubagentInstance, ThreadId,
     ThreadInfo, TurnOutcome,
 };
-use celeste_core::{Attachment, Delta, Message, Part, Role, ToolResult, ToolStatus, Usage};
+use celeste_core::{
+    AssistantPart, Attachment, Delta, Message, Notice as CoreNotice, ToolResult, ToolStatus, Usage,
+    UserPart,
+};
 
 use crate::celeste::attachments::PendingAttachment;
 use crate::celeste::models::{self, ModelPicker};
@@ -135,16 +138,72 @@ pub struct WorkerReport {
 }
 
 impl WorkerReport {
-    pub fn new(text: &str) -> Self {
-        let (label, body) = report_parts(text);
+    pub fn from_notice(notice: &CoreNotice) -> Self {
+        let raw_title = notice
+            .title
+            .as_deref()
+            .map(|title| title.strip_prefix("Subagent ").unwrap_or(title));
+        let child = notice
+            .meta
+            .get("child")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| !name.is_empty())
+            .or_else(|| {
+                let title = raw_title?;
+                if title == "awaiting answer" {
+                    return None;
+                }
+                title
+                    .split_once(" · ")
+                    .or_else(|| title.split_once(" asks"))
+                    .or_else(|| title.split_once(" stopped"))
+                    .or_else(|| title.split_once(" failed"))
+                    .map(|(name, _)| name)
+                    .filter(|name| !name.is_empty())
+            });
+        let role = notice
+            .meta
+            .get("role")
+            .and_then(serde_json::Value::as_str)
+            .filter(|role| !role.is_empty() && *role != "worker");
+        let label = match notice.kind.as_str() {
+            "subagent.question" => match child {
+                Some(child) => format!("{child} asks"),
+                None => "Worker asks".into(),
+            },
+            "subagent.waiting" => match child {
+                Some(child) => format!("{child} awaiting answer"),
+                None => "Awaiting answer".into(),
+            },
+            "subagent.error" => {
+                let stopped = raw_title.is_some_and(|t| t.contains("stopped"));
+                match (child, stopped) {
+                    (Some(child), true) => format!("{child} stopped"),
+                    (Some(child), false) => format!("{child} failed"),
+                    (None, true) => "Worker stopped".into(),
+                    (None, false) => "Worker failed".into(),
+                }
+            }
+            "subagent.report" => match (child, role) {
+                (Some(child), Some(role)) => format!("{child} · {role}"),
+                (Some(child), None) => child.to_owned(),
+                (None, _) => raw_title.unwrap_or("Worker").to_owned(),
+            },
+            _ => raw_title.unwrap_or("Notice").to_owned(),
+        };
         // Never fold a request for input or an error into routine activity.
-        let expanded = label.contains(" asks (")
-            || label == "awaiting answer"
-            || label.ends_with(" failed")
-            || label.ends_with("stopped at the round limit");
+        let expanded = matches!(
+            notice.kind.as_str(),
+            "subagent.question" | "subagent.error" | "subagent.waiting"
+        ) || raw_title.is_some_and(|title| {
+            title.contains(" asks (")
+                || title == "awaiting answer"
+                || title.ends_with(" failed")
+                || title.ends_with("stopped at the round limit")
+        });
         Self {
             label,
-            body: body.trim().to_owned(),
+            body: notice.body.trim().to_owned(),
             initially_expanded: expanded,
         }
     }
@@ -248,34 +307,17 @@ impl Transcript {
     pub fn commit(&mut self, message: Message) {
         self.messages += 1;
         let mut live = self.take_stream();
-        if let Some(usage) = message.usage {
-            self.context = Context::Reported(usage);
-        }
-        let has_reasoning = message
-            .parts
-            .iter()
-            .any(|part| matches!(part, Part::Reasoning { text } if !text.trim().is_empty()));
-        if message.role == Role::Assistant && !has_reasoning {
-            // Some streams supply a summary only in deltas, not the final message.
-            if let Some(mut row) = live.take() {
-                if !row.text.trim().is_empty() {
-                    row.done = true;
-                    self.entries.push(Entry::Reasoning(row));
-                }
+        match message {
+            Message::Notice(notice) => {
+                self.entries
+                    .push(Entry::Subagent(WorkerReport::from_notice(&notice)));
             }
-        }
-        if message.subagent_report {
-            self.entries
-                .push(Entry::Subagent(WorkerReport::new(&message.text())));
-            return;
-        }
-        match message.role {
-            Role::User => {
+            Message::User { parts } => {
                 let mut text = String::new();
                 let mut attachments = Vec::new();
-                for part in message.parts {
+                for part in parts {
                     match part {
-                        Part::Text { text: part } => {
+                        UserPart::Text { text: part } => {
                             if !part.trim().is_empty() {
                                 if !text.is_empty() {
                                     text.push('\n');
@@ -283,21 +325,36 @@ impl Transcript {
                                 text.push_str(part.trim_matches(['\r', '\n']));
                             }
                         }
-                        Part::Attachment(file) => attachments.push(UserAttachment {
+                        UserPart::Attachment(file) => attachments.push(UserAttachment {
                             label: attachment_label(&file),
                             attachment: file,
                         }),
-                        _ => {}
                     }
                 }
                 if !text.is_empty() || !attachments.is_empty() {
                     self.entries.push(Entry::User { text, attachments });
                 }
             }
-            Role::Assistant | Role::Tool | Role::System => {
-                for part in message.parts {
+            Message::Assistant(assistant) => {
+                if let Some(usage) = assistant.usage {
+                    self.context = Context::Reported(usage);
+                }
+                let has_reasoning = assistant
+                    .parts
+                    .iter()
+                    .any(|part| matches!(part, AssistantPart::Reasoning { text } if !text.trim().is_empty()));
+                if !has_reasoning {
+                    // Some streams supply a summary only in deltas, not the final message.
+                    if let Some(mut row) = live.take() {
+                        if !row.text.trim().is_empty() {
+                            row.done = true;
+                            self.entries.push(Entry::Reasoning(row));
+                        }
+                    }
+                }
+                for part in assistant.parts {
                     match part {
-                        Part::Text { text } => {
+                        AssistantPart::Text { text } => {
                             let body = text.trim_matches(['\r', '\n']);
                             if !body.is_empty() {
                                 self.entries.push(Entry::Assistant {
@@ -305,15 +362,14 @@ impl Transcript {
                                 });
                             }
                         }
-                        Part::Reasoning { text } => {
+                        AssistantPart::Reasoning { text } => {
                             if !text.trim().is_empty() {
                                 self.entries
                                     .push(Entry::Reasoning(ReasoningRow { text, done: true }));
                             }
                         }
-                        Part::Signature { .. } => {}
-                        Part::Attachment(_) => {}
-                        Part::ToolCall(call) => {
+                        AssistantPart::Signature { .. } => {}
+                        AssistantPart::ToolCall(call) => {
                             let reviewing = self.reviewing.contains(&call.id);
                             let index = self.entries.len();
                             self.pending.insert(call.id.clone(), index);
@@ -324,21 +380,24 @@ impl Transcript {
                                 reviewing,
                             }));
                         }
-                        Part::ToolResult(result) => {
-                            if let Some(index) = self.pending.get(&result.id).copied() {
-                                self.set_result(index, result);
-                            } else {
-                                self.entries.push(Entry::Tool(ToolRow {
-                                    name: result.tool.clone(),
-                                    arguments: None,
-                                    result: Some(result),
-                                    reviewing: false,
-                                }));
-                            }
-                        }
                     }
                 }
             }
+            Message::Tool { results } => {
+                for result in results {
+                    if let Some(index) = self.pending.get(&result.id).copied() {
+                        self.set_result(index, result);
+                    } else {
+                        self.entries.push(Entry::Tool(ToolRow {
+                            name: result.tool.clone(),
+                            arguments: None,
+                            result: Some(result),
+                            reviewing: false,
+                        }));
+                    }
+                }
+            }
+            Message::System { .. } => {}
         }
     }
 
@@ -988,23 +1047,6 @@ fn attachment_label(file: &Attachment) -> String {
     )
 }
 
-fn report_parts(text: &str) -> (String, &str) {
-    if let Some((heading, body)) = text.split_once('\n') {
-        if let Some(label) = heading.strip_prefix("Subagent ") {
-            return (label.to_owned(), body);
-        }
-        if heading.starts_with("<subagent ")
-            && let Some(body) = body.strip_suffix("\n</subagent>")
-        {
-            let attr = |name: &str| heading.split_once(name)?.1.split_once('"').map(|(v, _)| v);
-            let role = attr("name=\"").unwrap_or("Subagent");
-            let id = attr("id=\"").unwrap_or("?");
-            return (format!("{role} #{id}"), body);
-        }
-    }
-    ("Subagent".into(), text)
-}
-
 fn agent_id(value: &serde_json::Value) -> Option<String> {
     value
         .as_str()
@@ -1118,7 +1160,7 @@ mod tests {
         CompactionId, HistoryItem, ServerExtension, ServerItem, StatusId, StatusRecord, ThreadId,
         TurnStatus,
     };
-    use celeste_core::{Message, Part, Reasoning, Role, ToolCall, ToolOutput, ToolResult};
+    use celeste_core::{Message, Reasoning, ToolCall, ToolOutput, ToolResult, UserPart};
 
     fn history(items: Vec<ServerItem>) -> ServerHistory {
         ServerHistory::from_items(items)
@@ -1127,18 +1169,15 @@ mod tests {
     #[test]
     fn a_user_message_is_one_card_with_its_attachments() {
         let mut transcript = Transcript::default();
-        transcript.commit(Message::new(
-            Role::User,
-            vec![
-                Part::text("look"),
-                Part::Attachment(Attachment {
-                    name: Some("shot.png".into()),
-                    pages: None,
-                    media_type: "image/png".into(),
-                    data: vec![1],
-                }),
-            ],
-        ));
+        transcript.commit(Message::user_parts(vec![
+            UserPart::text("look"),
+            UserPart::Attachment(Attachment {
+                name: Some("shot.png".into()),
+                pages: None,
+                media_type: "image/png".into(),
+                data: vec![1],
+            }),
+        ]));
         assert_eq!(transcript.entries.len(), 1);
         match &transcript.entries[0] {
             Entry::User { text, attachments } => {
@@ -1399,8 +1438,23 @@ mod tests {
         );
         assert!(argument_preview("custom", &serde_json::json!({})).is_none());
         assert_eq!(
-            report_parts("Subagent Reviewer #3\nLooks good").0,
+            WorkerReport::from_notice(
+                &CoreNotice::new("subagent.report", "Looks good")
+                    .with_title("Subagent Reviewer #3")
+            )
+            .label,
             "Reviewer #3"
+        );
+        let question = WorkerReport::from_notice(
+            &CoreNotice::new("subagent.question", "Global or local?")
+                .with_title("Subagent Ada asks (reply with send_worker to Ada)")
+                .with_meta("child", serde_json::json!("Ada")),
+        );
+        assert!(question.initially_expanded);
+        assert_eq!(question.label, "Ada asks");
+        assert_eq!(
+            WorkerReport::from_notice(&CoreNotice::new("subagent.question", "Help?")).label,
+            "Worker asks"
         );
         assert!(!hidden_tool("list_workers", true));
         assert!(hidden_tool("list_workers", false));

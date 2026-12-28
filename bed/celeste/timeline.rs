@@ -959,7 +959,10 @@ mod tests {
             user(),
             done_tool("read", serde_json::json!({"path": "a.rs"})),
             done_tool("read", serde_json::json!({"path": "b.rs"})),
-            Entry::Subagent(WorkerReport::new("Subagent Reviewer #1\nLooks good")),
+            Entry::Subagent(WorkerReport::from_notice(
+                &celeste_core::Notice::new("subagent.report", "Looks good")
+                    .with_title("Subagent Reviewer #1"),
+            )),
             done_tool("edit", serde_json::json!({"path": "a.rs"})),
             done_tool("edit", serde_json::json!({"path": "b.rs"})),
             Entry::Compaction(CompactionRow {
