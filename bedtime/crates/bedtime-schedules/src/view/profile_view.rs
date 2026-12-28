@@ -409,7 +409,7 @@ fn draw_timeline(
                 pos2(x + 2.0, -18.0),
                 Align2::LEFT_TOP,
                 format!("{t:.2} ms"),
-                &FontId::proportional(font.size * 0.8),
+                &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
                 style::filter(),
             );
             t += step_ms;
@@ -418,7 +418,7 @@ fn draw_timeline(
             pos2(4.0, -18.0),
             Align2::LEFT_TOP,
             format!("frame {total_ms:.2} ms"),
-            &FontId::proportional(font.size * 0.85),
+            &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
             style::node_text(),
         );
     }
@@ -502,7 +502,7 @@ fn draw_timeline(
             label_rect.min + vec2(indent, 24.0),
             Align2::LEFT_TOP,
             info,
-            FontId::proportional(font.size * 0.8),
+            FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
             style::node_text_alt(),
         );
     }
@@ -564,7 +564,7 @@ fn draw_timeline(
                     mid,
                     Align2::CENTER_BOTTOM,
                     comp_name(snapshot, h.comp),
-                    &FontId::proportional(font.size * 0.8),
+                    &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
                     color,
                 );
             }
@@ -639,7 +639,7 @@ fn draw_timeline(
                 bar.rect.max - vec2(4.0, BAR_H / 2.0),
                 Align2::RIGHT_CENTER,
                 "⬇",
-                &FontId::proportional(font.size * 0.8),
+                &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
                 style::filter(),
             );
         }
@@ -749,7 +749,7 @@ pub fn slowest_list(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewSt
         return;
     }
     ui.add(
-        Text::caption(format!(
+        Text::small(format!(
             "frame avg {:.2} ms · max {:.2} ms · {frames} frames",
             frame_avg.as_secs_f64() * 1000.0,
             frame_max.as_secs_f64() * 1000.0

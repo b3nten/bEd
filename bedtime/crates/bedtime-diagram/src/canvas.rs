@@ -2122,11 +2122,12 @@ fn style_bar(ui: &mut egui::Ui, theme: &Theme, styles: Styles, style: Style) -> 
 
 /// A few letters as a choice's picture.
 fn letters(painter: &egui::Painter, rect: egui::Rect, ink: Color32, text: &str) {
+    let small = egui::TextStyle::Small.resolve(painter.ctx().global_style().as_ref());
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::proportional(11.0),
+        small,
         ink,
     );
 }
@@ -2154,7 +2155,7 @@ fn row(ui: &mut egui::Ui, theme: &Theme, name: &str, add: &mut dyn FnMut(&mut eg
             rect.left_center(),
             egui::Align2::LEFT_CENTER,
             name,
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(bedtime_ui::TextRole::Small.size(ui)),
             color(theme.palette.muted),
         );
         add(ui);

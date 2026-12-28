@@ -1,7 +1,113 @@
 use crate::*;
 use bevy::ecs::relationship::RelationshipTarget;
 use bevy_egui::{EguiContext, EguiContextSettings, EguiFullOutput, EguiInput};
+#[cfg(feature = "system-fonts")]
+use std::collections::HashSet;
 use std::{collections::HashMap, time::Instant};
+
+type FontSpec = (Option<String>, Vec<String>);
+
+#[cfg(feature = "system-fonts")]
+struct FallbackState {
+    loaded_data: Vec<std::sync::Arc<egui::FontData>>,
+    loaded_keys: HashSet<String>,
+    covered: HashSet<char>,
+    missing: HashSet<char>,
+    active_families: Vec<egui::FontFamily>,
+    waiting_for_discovery: bool,
+}
+
+#[cfg(feature = "system-fonts")]
+impl FallbackState {
+    fn from_definitions(defs: &egui::FontDefinitions) -> Self {
+        Self {
+            loaded_data: defs.font_data.values().cloned().collect(),
+            loaded_keys: defs.font_data.keys().cloned().collect(),
+            covered: HashSet::new(),
+            missing: HashSet::new(),
+            active_families: crate::fonts::active_families(defs),
+            waiting_for_discovery: false,
+        }
+    }
+
+    fn resolve_shapes(
+        &mut self,
+        ctx: &egui::Context,
+        installed: &crate::fonts::InstalledFonts,
+        shapes: &[egui::epaint::ClippedShape],
+    ) {
+        let mut added = false;
+        let loading = installed.loading();
+        for clipped in shapes {
+            self.visit_shape(ctx, installed, loading, &clipped.shape, &mut added);
+        }
+        if added {
+            ctx.request_repaint();
+        }
+    }
+
+    fn visit_shape(
+        &mut self,
+        ctx: &egui::Context,
+        installed: &crate::fonts::InstalledFonts,
+        loading: bool,
+        shape: &egui::Shape,
+        added: &mut bool,
+    ) {
+        match shape {
+            egui::Shape::Text(text) => {
+                for ch in text.galley.job.text.chars() {
+                    if crate::fonts::should_ignore_fallback(ch)
+                        || self.covered.contains(&ch)
+                        || self.missing.contains(&ch)
+                    {
+                        continue;
+                    }
+                    if self
+                        .loaded_data
+                        .iter()
+                        .any(|data| crate::fonts::face_covers(data, ch))
+                    {
+                        self.covered.insert(ch);
+                        continue;
+                    }
+                    if loading {
+                        self.waiting_for_discovery = true;
+                        continue;
+                    }
+                    if let Some((key, data)) = installed.find_fallback(ch, &self.loaded_keys) {
+                        let families = self
+                            .active_families
+                            .iter()
+                            .cloned()
+                            .map(|family| egui::epaint::text::InsertFontFamily {
+                                family,
+                                priority: egui::epaint::text::FontPriority::Lowest,
+                            })
+                            .collect();
+                        ctx.add_font(egui::epaint::text::FontInsert::new(
+                            &key,
+                            (*data).clone(),
+                            families,
+                        ));
+                        self.loaded_keys.insert(key);
+                        self.loaded_data.push(data);
+                        self.covered.insert(ch);
+                        *added = true;
+                    } else {
+                        self.missing.insert(ch);
+                    }
+                }
+            }
+            egui::Shape::Vec(shapes) => {
+                for child in shapes {
+                    self.visit_shape(ctx, installed, loading, child, added);
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 #[derive(Resource, Default)]
 pub(crate) struct Runtime {
@@ -10,9 +116,12 @@ pub(crate) struct Runtime {
     shared: HashMap<Entity, std::sync::Arc<Theme>>,
     /// The theme and metrics each camera's context was last styled with.
     themes: HashMap<Entity, (Theme, Metrics)>,
-    /// The font family each camera's context has. New contexts get Bedfont, so
-    /// no entry means `None`.
-    fonts: HashMap<Entity, Option<String>>,
+    /// The font family and explicit fallbacks each camera's context has.
+    /// New contexts get Bedfont with no explicit fallbacks.
+    fonts: HashMap<Entity, FontSpec>,
+    /// On-demand system fallback tracking per camera.
+    #[cfg(feature = "system-fonts")]
+    fallbacks: HashMap<Entity, FallbackState>,
 }
 
 #[derive(Component)]
@@ -46,6 +155,8 @@ pub(crate) fn remove_camera(
         runtime.themes.remove(&entity);
         runtime.shared.remove(&entity);
         runtime.fonts.remove(&entity);
+        #[cfg(feature = "system-fonts")]
+        runtime.fallbacks.remove(&entity);
     }
     world.commands().queue(move |world: &mut World| {
         let Ok(mut camera) = world.get_entity_mut(entity) else {
@@ -119,7 +230,14 @@ pub(crate) fn configure(world: &mut World) {
             // Cmd/Ctrl +, - and 0 zoom a panel (`PanelZoom`), not the window.
             o.zoom_with_keyboard = false;
         });
-        ctx.set_fonts(crate::fonts::definitions());
+        let initial_fonts = crate::fonts::definitions();
+        #[cfg(feature = "system-fonts")]
+        if let Some(mut runtime) = world.get_resource_mut::<Runtime>() {
+            runtime
+                .fallbacks
+                .insert(camera, FallbackState::from_definitions(&initial_fonts));
+        }
+        ctx.set_fonts(initial_fonts);
         #[cfg(feature = "image")]
         crate::image::install(&ctx);
     }
@@ -170,12 +288,30 @@ pub(crate) fn draw(world: &mut World) {
     if let Some(shared) = runtime.shared.get(&camera) {
         crate::ambient::install(&ctx, shared.clone(), policy, runtime.icons.clone());
     }
-    let family = &metrics.font_family;
-    if runtime.fonts.get(&camera).unwrap_or(&None) != family
-        && let Some(fonts) = crate::fonts::resolve(world, family.as_deref())
+    let font_spec: FontSpec = (metrics.font_family.clone(), metrics.fallback_fonts.clone());
+    let default_spec: FontSpec = (None, Vec::new());
+    if runtime.fonts.get(&camera).unwrap_or(&default_spec) != &font_spec
+        && let Some(fonts) = crate::fonts::resolve(
+            world,
+            metrics.font_family.as_deref(),
+            &metrics.fallback_fonts,
+        )
     {
+        #[cfg(feature = "system-fonts")]
+        runtime
+            .fallbacks
+            .insert(camera, FallbackState::from_definitions(&fonts));
         ctx.set_fonts(fonts);
-        runtime.fonts.insert(camera, family.clone());
+        runtime.fonts.insert(camera, font_spec);
+    }
+    #[cfg(feature = "system-fonts")]
+    if let Some(installed) = world.get_resource::<crate::fonts::InstalledFonts>()
+        && !installed.loading()
+        && let Some(fb) = runtime.fallbacks.get_mut(&camera)
+        && fb.waiting_for_discovery
+    {
+        fb.waiting_for_discovery = false;
+        ctx.request_repaint();
     }
     ctx.global_style_mut(|s| {
         s.animation_time = if policy.enabled { policy.seconds } else { 0.0 };
@@ -275,9 +411,20 @@ pub(crate) fn draw(world: &mut World) {
         output.textures_delta.clear();
         runtime.themes.remove(&camera);
         runtime.shared.remove(&camera);
+        runtime.fonts.remove(&camera);
+        #[cfg(feature = "system-fonts")]
+        runtime.fallbacks.remove(&camera);
         runtime.icons.lock().unwrap().clear();
         world.insert_resource(runtime);
         return;
+    }
+    #[cfg(feature = "system-fonts")]
+    if let Some(installed) = world.get_resource::<crate::fonts::InstalledFonts>() {
+        let fb = runtime
+            .fallbacks
+            .entry(camera)
+            .or_insert_with(|| FallbackState::from_definitions(&crate::fonts::definitions()));
+        fb.resolve_shapes(&ctx, installed, &output.shapes);
     }
     #[cfg(feature = "accessibility")]
     if accessible {
@@ -546,6 +693,102 @@ mod tests {
         assert!(
             world.get::<UiCapture>(surface).unwrap().text,
             "Enter ending text focus still belongs to that edit for this frame"
+        );
+        world
+            .resource_mut::<Runtime>()
+            .icons
+            .lock()
+            .unwrap()
+            .clear();
+        let mut output = ctx.run_ui(default(), |_| {});
+        output.textures_delta.clear();
+    }
+
+    #[cfg(feature = "system-fonts")]
+    #[test]
+    fn runtime_adds_system_fallback_on_demand_for_uncovered_glyphs() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<Runtime>()
+            .add_message::<UiError>()
+            .insert_resource(bedtime_clipboard::Clipboard::memory());
+        icons::install(&mut app);
+
+        // Give InstalledFonts a database containing DejaVu Sans Mono (which covers ✢),
+        // while the initial context starts with only Bedfont (which does not cover ✢).
+        let world = app.world_mut();
+        world.insert_resource(crate::fonts::InstalledFonts::discover(|| {
+            let mut db = fontdb::Database::new();
+            db.load_font_data(
+                include_bytes!("../assets/fonts/DejaVuSansMono.ttf").to_vec(),
+            );
+            db
+        }));
+        while world
+            .resource::<crate::fonts::InstalledFonts>()
+            .loading()
+        {
+            world.run_system_once(crate::fonts::installed::poll).unwrap();
+            std::thread::yield_now();
+        }
+
+        let surface = world.spawn((Window::default(), UiSurface)).id();
+        let camera = world.spawn((Camera2d, UiCamera(surface))).id();
+        configure(world);
+        // Strip bundled DejaVu Sans Mono from this test's initial fonts so ✢ is uncovered.
+        let mut minimal = egui::FontDefinitions::empty();
+        minimal.font_data.insert(
+            crate::fonts::DEFAULT_FAMILY.into(),
+            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+                "../assets/fonts/NordwandMono-Regular.ttf"
+            ))),
+        );
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            minimal
+                .families
+                .get_mut(&family)
+                .unwrap()
+                .push(crate::fonts::DEFAULT_FAMILY.into());
+        }
+        let ctx = world
+            .get_mut::<EguiContext>(camera)
+            .unwrap()
+            .get_mut()
+            .clone();
+        world
+            .resource_mut::<Runtime>()
+            .fallbacks
+            .insert(camera, FallbackState::from_definitions(&minimal));
+        ctx.set_fonts(minimal);
+
+        register_view(world, surface, |ui, _, _| {
+            ui.label("spinner ✢");
+        });
+
+        // First draw discovers that ✢ is uncovered and schedules add_font.
+        draw(world);
+        (**world.get_mut::<EguiFullOutput>(camera).unwrap())
+            .as_mut()
+            .unwrap()
+            .textures_delta
+            .clear();
+        // Second draw activates the newly added fallback font.
+        draw(world);
+        (**world.get_mut::<EguiFullOutput>(camera).unwrap())
+            .as_mut()
+            .unwrap()
+            .textures_delta
+            .clear();
+
+        let mono_chain = ctx.fonts(|fonts| {
+            fonts.definitions().families[&egui::FontFamily::Monospace].clone()
+        });
+        assert!(
+            mono_chain.len() > 1,
+            "uncovered glyph must append a fallback font, got {mono_chain:?}"
         );
         world
             .resource_mut::<Runtime>()

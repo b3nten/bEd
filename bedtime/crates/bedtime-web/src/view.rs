@@ -306,7 +306,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     format!("The web view couldn't be made: {error}"),
-                    egui::FontId::proportional(14.0),
+                    egui::FontId::proportional(bedtime_ui::Control::font(ui)),
                     bedtime_ui::theme::color(context.theme.palette.muted),
                 );
             }

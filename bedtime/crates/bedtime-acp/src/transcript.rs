@@ -130,7 +130,7 @@ fn draw_transcript_item(
                         for (label, is_image) in attachments.iter() {
                             Card::new().small().show(ui, |ui| {
                                 let prefix = if *is_image { "Image: " } else { "@" };
-                                ui.add(Text::caption(format!("{prefix}{label}")).muted());
+                                ui.add(Text::small(format!("{prefix}{label}")).muted());
                             });
                         }
                     });
@@ -191,7 +191,7 @@ fn draw_transcript_item(
 
             if *expanded && !text.trim().is_empty() {
                 let response = ui.indent(("acp-thought-body", idx), |ui| {
-                    ui.add(Text::caption(text.trim()).muted().wrap().selectable());
+                    ui.add(Text::small(text.trim()).muted().wrap().selectable());
                 });
                 let rect = response.response.rect;
                 ui.painter().vline(
@@ -224,10 +224,10 @@ fn draw_transcript_item(
                         ui.add(Spinner::new());
                     }
                     ToolCallStatus::Completed => {
-                        ui.add(Text::caption("✓").tone(Tone::Success));
+                        ui.add(Text::small("✓").tone(Tone::Success));
                     }
                     ToolCallStatus::Failed => {
-                        ui.add(Text::caption("✕").tone(Tone::Error));
+                        ui.add(Text::small("✕").tone(Tone::Error));
                     }
                     _ => {}
                 }
@@ -243,7 +243,7 @@ fn draw_transcript_item(
                         *expanded = !*expanded;
                     }
                 } else {
-                    let mut text = Text::caption(&label).truncate();
+                    let mut text = Text::small(&label).truncate();
                     if call.status == ToolCallStatus::Completed {
                         text = text.muted();
                     } else if call.status == ToolCallStatus::Failed {
@@ -266,7 +266,7 @@ fn draw_transcript_item(
                                         None => loc.path.display().to_string(),
                                     };
                                     let link = ui.add(
-                                        Text::caption(&loc_label).tone(Tone::Accent).clickable(),
+                                        Text::small(&loc_label).tone(Tone::Accent).clickable(),
                                     );
                                     (&link).tip("Open file");
                                     if link.clicked() {
@@ -284,7 +284,7 @@ fn draw_transcript_item(
                                 ToolCallContent::Content(inner) => {
                                     if let ContentBlock::Text(t) = &inner.content {
                                         ui.add(
-                                            Text::caption(truncate_text(&t.text, 1200))
+                                            Text::small(truncate_text(&t.text, 1200))
                                                 .wrap()
                                                 .selectable(),
                                         );
@@ -292,7 +292,7 @@ fn draw_transcript_item(
                                 }
                                 ToolCallContent::Diff(diff) => {
                                     let diff_link = ui.add(
-                                        Text::caption(format!("Diff: {}", diff.path.display()))
+                                        Text::small(format!("Diff: {}", diff.path.display()))
                                             .tone(Tone::Accent)
                                             .strong()
                                             .clickable(),
@@ -304,7 +304,7 @@ fn draw_transcript_item(
                                         });
                                     }
                                     ui.add(
-                                        Text::caption(truncate_text(&diff.new_text, 1000))
+                                        Text::small(truncate_text(&diff.new_text, 1000))
                                             .muted()
                                             .wrap()
                                             .selectable(),
@@ -319,7 +319,7 @@ fn draw_transcript_item(
                                 && let Ok(pretty) = serde_json::to_string_pretty(input)
                             {
                                 ui.add(
-                                    Text::caption(truncate_text(&pretty, 800))
+                                    Text::small(truncate_text(&pretty, 800))
                                         .muted()
                                         .wrap()
                                         .selectable(),
@@ -329,7 +329,7 @@ fn draw_transcript_item(
                                 && let Ok(pretty) = serde_json::to_string_pretty(output)
                             {
                                 ui.add(
-                                    Text::caption(truncate_text(&pretty, 1000))
+                                    Text::small(truncate_text(&pretty, 1000))
                                         .wrap()
                                         .selectable(),
                                 );

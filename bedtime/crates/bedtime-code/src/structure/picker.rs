@@ -242,9 +242,7 @@ fn paint_row(
     let accent = bedtime_ui::theme::color(palette.accent);
     let muted = bedtime_ui::theme::color(palette.muted);
     let mut job = picker::highlighted(&node.label, matched, font, text, accent);
-    let small = egui::FontId::proportional(
-        (bedtime_ui::theme::control_font(context.metrics) - 1.0).max(9.0),
-    );
+    let small = egui::FontId::proportional(bedtime_ui::theme::small_font(context.metrics));
     if !detail.text.is_empty() {
         job.append(
             &detail.text,

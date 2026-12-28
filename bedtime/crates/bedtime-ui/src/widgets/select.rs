@@ -158,22 +158,16 @@ impl<T: PartialEq + Clone> egui::Widget for Select<'_, T> {
             let surface = theme::distinct(p.surface, p.panel_background, p.text);
             let fill = theme::mix(surface, p.accent, 0.2 * hover.max(open));
             let border = theme::mix(p.border, p.accent, open);
-            let radius = Radius::Md.px(ui);
             let painter = ui.painter();
-            painter.rect(
+            crate::retro::key(
+                painter,
                 rect,
-                radius,
                 theme::color(fill),
-                egui::Stroke::new(1.0, theme::color(border)),
-                egui::StrokeKind::Inside,
+                theme::color(border),
+                is_open,
             );
             if response.has_focus() {
-                painter.rect_stroke(
-                    rect.expand(2.0),
-                    radius + 2.0,
-                    egui::Stroke::new(1.5, theme::color(p.accent)),
-                    egui::StrokeKind::Inside,
-                );
+                crate::retro::focus(painter, rect.expand(2.0), theme::color(p.accent));
             }
             let ink = if current.is_some() { p.text } else { p.muted };
             let ink = self.color.unwrap_or(theme::color(ink));

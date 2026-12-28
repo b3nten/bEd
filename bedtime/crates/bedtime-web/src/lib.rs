@@ -172,7 +172,7 @@ impl Panel for WebPanel {
             ui.available_rect_before_wrap().center(),
             egui::Align2::CENTER_CENTER,
             "Web pages show on macOS",
-            egui::FontId::proportional(14.0),
+            egui::FontId::proportional(bedtime_ui::Control::font(ui)),
             bedtime_ui::theme::color(context.theme.palette.muted),
         );
     }

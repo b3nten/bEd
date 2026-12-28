@@ -429,7 +429,7 @@ fn draw_header(
                 .keep_open()
                 .min_width(220.0)
                 .show(ui, |ui| {
-                    ui.add(Text::caption("Switch branch").muted());
+                    ui.add(Text::small("Switch branch").muted());
                     if let Some(view) = &view {
                         egui::ScrollArea::vertical()
                             .id_salt("git-branches")
@@ -448,7 +448,7 @@ fn draw_header(
                             });
                     }
                     ui.add(Separator::new().space(Space::Xs));
-                    ui.add(Text::caption("Create branch").muted());
+                    ui.add(Text::small("Create branch").muted());
                     ui.add(
                         TextField::new(&mut session.branch_input)
                             .label("New branch")
@@ -472,7 +472,7 @@ fn draw_header(
             .min_width(190.0)
             .show(ui, |ui| {
                 let mut options = session.options;
-                ui.add(Text::caption("View as").muted());
+                ui.add(Text::small("View as").muted());
                 for (view, label) in [(ViewMode::List, "List"), (ViewMode::Tree, "Tree")] {
                     let item = MenuItem::new(label)
                         .checked(options.view == view)
@@ -482,7 +482,7 @@ fn draw_header(
                     }
                 }
                 ui.add(Separator::new().space(Space::Xs));
-                ui.add(Text::caption("Group by").muted());
+                ui.add(Text::small("Group by").muted());
                 for (group, label) in [
                     (GroupBy::None, "None"),
                     (GroupBy::TrackedUntracked, "Tracked and untracked"),
@@ -496,7 +496,7 @@ fn draw_header(
                     }
                 }
                 ui.add(Separator::new().space(Space::Xs));
-                ui.add(Text::caption("Stage with").muted());
+                ui.add(Text::small("Stage with").muted());
                 for (style, label) in [
                     (StagingStyle::Chip, "Status chips"),
                     (StagingStyle::Lanes, "Commit lanes"),

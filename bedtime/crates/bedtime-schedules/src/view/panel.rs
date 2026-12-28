@@ -29,7 +29,7 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
         view.set_mode(mode);
     }
     ui.add(
-        Text::caption(format!(
+        Text::small(format!(
             "snapshot #{} · {} schedules · {} components",
             snapshot.generation,
             snapshot.schedules.len(),
@@ -291,11 +291,11 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
     }
     if view.relayouts > 0 {
         ui.add(
-            Text::caption(format!("layouts computed: {}", view.relayouts)).color(style::filter()),
+            Text::small(format!("layouts computed: {}", view.relayouts)).color(style::filter()),
         );
     }
     for warning in &schedule.warnings {
-        ui.add(Text::caption(warning).color(style::warn()));
+        ui.add(Text::small(warning).color(style::warn()));
     }
     ui.add(Separator::new());
 

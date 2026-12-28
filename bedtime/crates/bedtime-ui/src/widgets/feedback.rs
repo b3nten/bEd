@@ -1,4 +1,4 @@
-use crate::{Control, Space, Theme, Tone, theme};
+use crate::{Control, Space, TextRole, Theme, Tone, theme};
 
 #[must_use = "a badge does nothing until it's added to a Ui"]
 pub struct Badge {
@@ -143,7 +143,7 @@ impl egui::Widget for ProgressBar {
         let painter = ui.painter_at(rect);
         let mut track_width = width;
         if self.percentage {
-            let font = egui::FontId::monospace(Control::font(ui) * 0.9);
+            let font = egui::FontId::monospace(TextRole::Small.size(ui));
             let ink = theme::color(palette.text);
             let reserved = painter
                 .layout_no_wrap("100%".into(), font.clone(), ink)
@@ -161,21 +161,28 @@ impl egui::Widget for ProgressBar {
                 track_width -= reserved;
             }
         }
-        let thickness = (height * 0.28).round().max(2.0);
-        let mut track = egui::Rect::from_min_size(
+        let thickness = (height * 0.4).round().max(2.0);
+        let track = egui::Rect::from_min_size(
             rect.left_center() - egui::vec2(0.0, thickness / 2.0),
             egui::vec2(track_width, thickness),
         );
         let rail = theme::distinct(palette.border, palette.panel_background, palette.text);
-        painter.rect_filled(track, thickness / 2.0, theme::color(rail));
-        if self.fraction > 0.0 {
-            track.set_width(track_width * self.fraction);
-            painter.rect_filled(
-                track,
-                thickness / 2.0,
-                theme::color(self.tone.rgba(palette)),
+        let count = (track_width / thickness).round().max(1.0);
+        let step = track_width / count;
+        let mut mesh = egui::Mesh::default();
+        for i in 0..count as usize {
+            let mut cell = egui::Rect::from_min_size(
+                track.min + egui::vec2(i as f32 * step, 0.0),
+                egui::vec2((step - 1.0).max(1.0), thickness),
             );
+            mesh.add_colored_rect(cell, theme::color(rail));
+            let part = (self.fraction * count - i as f32).clamp(0.0, 1.0);
+            if part > 0.0 {
+                cell.set_width(cell.width() * part);
+                mesh.add_colored_rect(cell, theme::color(self.tone.rgba(palette)));
+            }
         }
+        painter.add(mesh);
         response
     }
 }

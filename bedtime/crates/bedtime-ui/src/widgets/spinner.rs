@@ -32,7 +32,32 @@ impl Spinner {
             .color
             .unwrap_or_else(|| theme::color(Theme::of(ui).palette.muted));
         if MotionPolicy::of(ui).enabled {
-            egui::Spinner::new().color(color).paint_at(ui, rect);
+            // Eight frames of a pixel chase, no animation between ticks.
+            let phase = ui.input(|i| (i.time * 10.0) as usize);
+            let cell = rect.width().min(rect.height()) / 6.0;
+            for (step, (x, y)) in [
+                (-2, -2),
+                (0, -2),
+                (2, -2),
+                (2, 0),
+                (2, 2),
+                (0, 2),
+                (-2, 2),
+                (-2, 0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let at = rect.center() + egui::vec2(x as f32, y as f32) * cell;
+                let age = (phase + 8 - step) % 8;
+                ui.painter().rect_filled(
+                    egui::Rect::from_center_size(at, egui::Vec2::splat(cell * 1.5)),
+                    0.0,
+                    color.gamma_multiply(1.0 - 0.12 * age as f32),
+                );
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
         } else {
             let radius = rect.width().min(rect.height()) * 0.09;
             for offset in [-1.0, 0.0, 1.0] {

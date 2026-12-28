@@ -314,7 +314,7 @@ fn draw(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 format!("This video can't be played: {error}"),
-                egui::FontId::proportional(14.0),
+                egui::FontId::proportional(bedtime_ui::Control::font(ui)),
                 theme::color(context.theme.palette.muted),
             );
             return;
@@ -335,7 +335,7 @@ fn draw(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 format!("This video can't be played: {error}"),
-                egui::FontId::proportional(14.0),
+                egui::FontId::proportional(bedtime_ui::Control::font(ui)),
                 theme::color(context.theme.palette.muted),
             );
             return;

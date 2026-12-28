@@ -7,7 +7,8 @@
 //! bidi reordering, and color emoji are not implemented here. Box drawing,
 //! block elements and Braille are drawn to the cell (`sprites`); other glyph
 //! coverage and within-cluster shaping are supplied by the host's egui fonts.
-//! Bold uses UI's matching monospace bold face; italic uses egui's text format.
+//! Bold, italic and bold-italic use UI's matching monospace faces when
+//! available, falling back to egui's synthetic italic otherwise.
 //!
 //! Immutable row Arcs retain prepared galleys/geometry. Selection, focus and
 //! cursor/text blinking are paint overlays and do not invalidate text layout.
@@ -1591,16 +1592,16 @@ fn prepare_row(
             && cell.text.as_ref() != " "
             && cell.text.as_ref() != "\t"
         {
+            let bold = cell.mode & ATTR_BOLD != 0 && cell.mode & ATTR_FAINT == 0;
+            let italic = cell.mode & ATTR_ITALIC != 0;
+            let (font_id, faux_italics) =
+                bedtime_ui::fonts::styled(painter.ctx(), font.clone(), bold, italic);
             let mut job = egui::text::LayoutJob::single_section(
                 cell.text.to_string(),
                 egui::TextFormat {
-                    font_id: if cell.mode & ATTR_BOLD != 0 && cell.mode & ATTR_FAINT == 0 {
-                        bedtime_ui::fonts::monospace_bold(font.size)
-                    } else {
-                        font.clone()
-                    },
+                    font_id,
                     color: fg,
-                    italics: cell.mode & ATTR_ITALIC != 0,
+                    italics: faux_italics,
                     line_height: Some(cell_size.y),
                     ..egui::TextFormat::default()
                 },

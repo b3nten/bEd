@@ -307,7 +307,7 @@ fn draw_acp_panel(
                     Row::new().show(ui, |ui| {
                         ui.add(Text::new(&saved.client_name).strong());
                         if let Some(info) = &agent_info {
-                            ui.add(Text::caption(info).muted().truncate());
+                            ui.add(Text::small(info).muted().truncate());
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -322,15 +322,15 @@ fn draw_acp_panel(
                             match &status {
                                 ConnectionStatus::Connecting => {
                                     ui.add(Spinner::new());
-                                    ui.add(Text::caption("Connecting…").muted());
+                                    ui.add(Text::small("Connecting…").muted());
                                 }
                                 ConnectionStatus::Connected => {
                                     if let Some(usage) = &usage_label {
-                                        ui.add(Text::caption(usage).muted());
+                                        ui.add(Text::small(usage).muted());
                                     }
                                 }
                                 ConnectionStatus::Error(_) => {
-                                    ui.add(Text::caption("Disconnected").tone(Tone::Warning));
+                                    ui.add(Text::small("Disconnected").tone(Tone::Warning));
                                 }
                                 ConnectionStatus::Idle => {}
                             }

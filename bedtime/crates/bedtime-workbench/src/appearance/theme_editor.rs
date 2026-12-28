@@ -602,7 +602,7 @@ fn preview(ui: &mut egui::Ui, context: &UiContext<'_>, theme: &Theme) {
     use bedtime_ui::theme::color;
     let p = &theme.palette;
     let s = &p.syntax;
-    let font = egui::FontId::monospace(context.metrics.font_size * 0.9);
+    let font = egui::FontId::monospace(context.metrics.font_size);
     let line_height = ui
         .painter()
         .layout_no_wrap("X".into(), font.clone(), egui::Color32::WHITE)

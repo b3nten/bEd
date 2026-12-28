@@ -7,7 +7,7 @@ fn body(ui: &egui::Ui) -> f32 {
     ui.style()
         .text_styles
         .get(&egui::TextStyle::Body)
-        .map_or(14.0, |font| font.size)
+        .map_or(13.5, |font| font.size)
 }
 
 /// Space between and around things: steps of a quarter of the font size
@@ -54,9 +54,9 @@ impl Space {
 pub struct Control;
 
 impl Control {
-    /// The size of a control's text.
+    /// The size of a control's text (the base font size).
     pub fn font(ui: &egui::Ui) -> f32 {
-        body(ui) * 0.85
+        body(ui)
     }
 
     /// The side of an icon beside a control's text. Icons sit a little larger
@@ -141,8 +141,8 @@ impl Tone {
 /// What a piece of text is, as a size and weight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextRole {
-    /// Small print: hints, counts.
-    Caption,
+    /// Small print: status bar, badges, hints, counts, micro labels.
+    Small,
     #[default]
     Body,
     /// The name of a group or a card.
@@ -152,14 +152,13 @@ pub enum TextRole {
 }
 
 impl TextRole {
-    pub const ALL: [Self; 4] = [Self::Caption, Self::Body, Self::Title, Self::Heading];
+    pub const ALL: [Self; 4] = [Self::Small, Self::Body, Self::Title, Self::Heading];
 
     pub fn size(self, ui: &egui::Ui) -> f32 {
         body(ui)
             * match self {
-                Self::Caption => 0.8,
-                Self::Body => 0.85,
-                Self::Title => 1.0,
+                Self::Small => theme::SMALL_FONT_SCALE,
+                Self::Body | Self::Title => 1.0,
                 Self::Heading => 1.2,
             }
     }

@@ -185,7 +185,6 @@ impl egui::Widget for TextField<'_> {
         } else {
             theme::mix(p.border, p.text, 0.35 * hover)
         };
-        let emphasis = if focused || self.invalid { 1.5 } else { 1.0 };
         // A plain field's box fades in when it's pointed at or being edited.
         let boxed = if !self.plain || focused || self.invalid {
             1.0
@@ -193,13 +192,17 @@ impl egui::Widget for TextField<'_> {
             hover
         };
         if boxed > 0.0 {
-            ui.painter().rect(
+            let mut painter = ui.painter().clone();
+            painter.multiply_opacity(boxed);
+            crate::retro::well(
+                &painter,
                 rect,
-                Radius::Md.px(ui),
-                theme::color(p.panel_background).gamma_multiply(boxed),
-                egui::Stroke::new(emphasis, theme::color(border).gamma_multiply(boxed)),
-                egui::StrokeKind::Inside,
+                theme::color(p.panel_background),
+                theme::color(border),
             );
+            if focused || self.invalid {
+                crate::retro::focus(&painter, rect, theme::color(border));
+            }
         }
 
         let gap = (font_size * 0.4).round();

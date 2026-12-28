@@ -208,7 +208,7 @@ fn system_details(
     hide: &mut Option<NodeRef>,
 ) {
     let system = &schedule.systems[ix as usize];
-    ui.add(Text::caption(&system.name).wrap());
+    ui.add(Text::small(&system.name).wrap());
     Row::new().wrap().show(ui, |ui| {
         let f = &system.flags;
         if f.apply_deferred {

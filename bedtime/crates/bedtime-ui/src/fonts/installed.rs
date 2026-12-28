@@ -1,8 +1,22 @@
-//! Installed font families, discovered on a background thread.
+//! Installed font families, discovered on a background thread, plus style
+//! face resolution (regular, bold, italic, bold-italic, static and variable)
+//! and on-demand system glyph fallback.
+use super::{FallbackFaces, PrimaryFaces};
 use bevy::prelude::*;
-use egui::{FontData, FontDefinitions};
-use fontdb::{Database, Family, Query, Weight};
-use std::{collections::BTreeMap, sync::Arc, thread::JoinHandle};
+use egui::{
+    FontData,
+    epaint::text::{FontTweak, VariationCoords},
+};
+#[cfg(test)]
+use egui::FontDefinitions;
+use fontdb::{Database, Family, ID, Query, Source, Style, Weight};
+use skrifa::MetadataProvider as _;
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+    sync::Arc,
+    thread::JoinHandle,
+};
 
 /// An installed font family.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,9 +38,32 @@ enum State {
     Failed(String),
 }
 
+struct FallbackFace {
+    id: ID,
+    key: String,
+    ranges: Vec<(u32, u32)>,
+}
+
+impl FallbackFace {
+    fn contains(&self, codepoint: u32) -> bool {
+        self.ranges
+            .binary_search_by(|&(start, end)| {
+                if codepoint < start {
+                    std::cmp::Ordering::Greater
+                } else if codepoint > end {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .is_ok()
+    }
+}
+
 struct Catalog {
     database: Database,
     families: Vec<InstalledFamily>,
+    fallbacks: Vec<FallbackFace>,
 }
 
 impl Default for InstalledFonts {
@@ -75,29 +112,430 @@ impl InstalledFonts {
         self.families().iter().any(|f| f.name == family)
     }
 
-    /// `family`'s regular and bold faces in front of Bedfont, if it's installed.
-    pub(crate) fn definitions(&self, family: &str) -> Option<FontDefinitions> {
+    /// Resolve `family`'s regular, bold, italic and bold-italic faces (static
+    /// or variable), if `family` is installed.
+    pub(crate) fn primary_faces(&self, family: &str) -> Option<PrimaryFaces> {
         let State::Ready(catalog) = &self.0 else {
             return None;
         };
-        let database = &catalog.database;
-        let face = |weight| {
-            let id = database.query(&Query {
-                families: &[Family::Name(family)],
-                weight,
-                ..Query::default()
-            })?;
-            database.with_face_data(id, |bytes, index| {
-                let mut data = FontData::from_owned(bytes.to_vec());
-                data.index = index;
-                Arc::new(data)
-            })
-        };
-        let regular = face(Weight::NORMAL)?;
-        // fontdb picks the closest weight; a family without bold uses its regular.
-        let bold = face(Weight::BOLD).unwrap_or_else(|| regular.clone());
-        Some(super::with_primary(regular, bold))
+        resolve_primary(&catalog.database, family)
     }
+
+    /// Resolve an explicit fallback `family`'s faces, if it's installed.
+    pub(crate) fn fallback_faces(&self, family: &str) -> Option<FallbackFaces> {
+        let State::Ready(catalog) = &self.0 else {
+            return None;
+        };
+        resolve_fallback_family(&catalog.database, family)
+    }
+
+    /// `family`'s regular, bold, italic and bold-italic faces in front of
+    /// Bedfont, if it's installed.
+    #[cfg(test)]
+    pub(crate) fn definitions(&self, family: &str) -> Option<FontDefinitions> {
+        let primary = self.primary_faces(family)?;
+        Some(super::build(Some(primary), &[]))
+    }
+
+    /// Find an installed vector-outline font covering `ch` that isn't already
+    /// in `loaded_keys`.
+    pub(crate) fn find_fallback(
+        &self,
+        ch: char,
+        loaded_keys: &HashSet<String>,
+    ) -> Option<(String, Arc<FontData>)> {
+        let State::Ready(catalog) = &self.0 else {
+            return None;
+        };
+
+        // For non-PUA characters on macOS, ask CoreText first so CJK, Arabic,
+        // Hebrew, Devanagari, etc. get macOS's locale-appropriate cascade font.
+        // PUA glyphs (Nerd Fonts, custom user symbol fonts like execv.ttf) go
+        // straight to our user-first index since CoreText typically skips them.
+        #[cfg(target_os = "macos")]
+        if !is_pua(ch)
+            && let Some(found) = find_via_macos(catalog, ch, loaded_keys)
+        {
+            return Some(found);
+        }
+
+        let cp = ch as u32;
+        find_in_index(catalog, ch, cp, loaded_keys)
+    }
+
+    #[cfg(test)]
+    fn find_fallback_in_catalog(
+        &self,
+        ch: char,
+        loaded_keys: &HashSet<String>,
+    ) -> Option<(String, Arc<FontData>)> {
+        let State::Ready(catalog) = &self.0 else {
+            return None;
+        };
+        find_in_index(catalog, ch, ch as u32, loaded_keys)
+    }
+}
+
+fn find_in_index(
+    catalog: &Catalog,
+    ch: char,
+    cp: u32,
+    loaded_keys: &HashSet<String>,
+) -> Option<(String, Arc<FontData>)> {
+    for entry in &catalog.fallbacks {
+        if loaded_keys.contains(&entry.key) || !entry.contains(cp) {
+            continue;
+        }
+        let Some(data) = load_face_data(&catalog.database, entry.id) else {
+            continue;
+        };
+        if super::face_covers(&data, ch) {
+            return Some((entry.key.clone(), data));
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn is_pua(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn find_via_macos(
+    catalog: &Catalog,
+    ch: char,
+    loaded_keys: &HashSet<String>,
+) -> Option<(String, Arc<FontData>)> {
+    let (path, postscript) = super::macos::fallback_font_for_char(ch)?;
+
+    // Prefer the matching entry in fontdb (gives us the exact face index for .ttc).
+    let matched_id = catalog
+        .database
+        .faces()
+        .find(|face| {
+            let same_path = matches!(&face.source, Source::File(p) if *p == path);
+            if !same_path {
+                return false;
+            }
+            postscript
+                .as_deref()
+                .is_none_or(|ps| face.post_script_name == ps)
+        })
+        .map(|face| face.id);
+
+    if let Some(id) = matched_id {
+        let key = fallback_key(catalog.database.face(id)?);
+        if loaded_keys.contains(&key) {
+            return None;
+        }
+        let data = load_face_data(&catalog.database, id)?;
+        if super::face_covers(&data, ch) {
+            return Some((key, data));
+        }
+        return None;
+    }
+
+    // CoreText can occasionally point at a font outside fontdb's scan paths
+    // (e.g. a system supplementary asset). Read it directly and pick the face
+    // matching `postscript` (or the first face that covers `ch`).
+    let bytes = std::fs::read(&path).ok()?;
+    let count = match skrifa::raw::FileRef::new(&bytes) {
+        Ok(skrifa::raw::FileRef::Collection(collection)) => collection.len(),
+        _ => 1,
+    };
+    let ps_target = postscript.as_deref();
+    let mut first_covering = None;
+    for index in 0..count {
+        let Ok(font) = skrifa::FontRef::from_index(&bytes, index) else {
+            continue;
+        };
+        let Some(gid) = font.charmap().map(ch) else {
+            continue;
+        };
+        if gid == skrifa::GlyphId::NOTDEF || font.outline_glyphs().get(gid).is_none() {
+            continue;
+        }
+        let ps = font
+            .localized_strings(skrifa::string::StringId::POSTSCRIPT_NAME)
+            .english_or_first()
+            .map(|s| s.to_string());
+        if ps_target.is_some() && ps.as_deref() == ps_target {
+            first_covering = Some((index, ps));
+            break;
+        }
+        if first_covering.is_none() {
+            first_covering = Some((index, ps));
+        }
+    }
+    let (index, ps) = first_covering?;
+    let key = format!(
+        "System Fallback: {}#{index}",
+        ps.as_deref().unwrap_or_else(|| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("font")
+        })
+    );
+    if loaded_keys.contains(&key) {
+        return None;
+    }
+    let mut data = FontData::from_owned(bytes);
+    data.index = index;
+    Some((key, Arc::new(data)))
+}
+
+fn load_face_data(database: &Database, id: ID) -> Option<Arc<FontData>> {
+    database.with_face_data(id, |bytes, index| {
+        let mut data = FontData::from_owned(bytes.to_vec());
+        data.index = index;
+        Arc::new(data)
+    })
+}
+
+fn query_face(database: &Database, family: &str, weight: Weight, style: Style) -> Option<ID> {
+    database.query(&Query {
+        families: &[Family::Name(family)],
+        weight,
+        style,
+        ..Query::default()
+    })
+}
+
+/// If `data` is a variable font with a `wght` axis reaching bold, return a
+/// copy pinned to bold (`700.0`, clamped to the axis range).
+fn synthesize_variable_bold(data: &FontData) -> Option<Arc<FontData>> {
+    let font = skrifa::FontRef::from_index(data.font.as_ref(), data.index).ok()?;
+    let wght = font
+        .axes()
+        .iter()
+        .find(|axis| axis.tag() == skrifa::Tag::new(b"wght"))?;
+    if wght.max_value() < 600.0 || (wght.max_value() - wght.default_value()) < 100.0 {
+        return None;
+    }
+    let target = 700.0_f32.clamp(wght.min_value(), wght.max_value());
+    let mut cloned = data.clone();
+    cloned.tweak.coords.push(b"wght", target);
+    Some(Arc::new(cloned))
+}
+
+/// If `data` is a variable font with an `ital` or `slnt` axis, return a copy
+/// pinned to its italic/slanted extreme.
+fn synthesize_variable_italic(data: &FontData) -> Option<Arc<FontData>> {
+    let font = skrifa::FontRef::from_index(data.font.as_ref(), data.index).ok()?;
+    if let Some(ital) = font
+        .axes()
+        .iter()
+        .find(|axis| axis.tag() == skrifa::Tag::new(b"ital"))
+        && ital.max_value() >= 1.0
+        && ital.default_value() < 0.5
+    {
+        let mut cloned = data.clone();
+        cloned.tweak.coords.push(b"ital", 1.0);
+        return Some(Arc::new(cloned));
+    }
+    if let Some(slnt) = font
+        .axes()
+        .iter()
+        .find(|axis| axis.tag() == skrifa::Tag::new(b"slnt"))
+    {
+        // OpenType `slnt` is negative for right-leaning italics (typically -10°..-12°).
+        let target = if slnt.min_value() < -1.0 {
+            (-10.0_f32).clamp(slnt.min_value(), slnt.max_value())
+        } else if slnt.max_value() > 1.0 {
+            10.0_f32.clamp(slnt.min_value(), slnt.max_value())
+        } else {
+            return None;
+        };
+        if (target - slnt.default_value()).abs() > 1.0 {
+            let mut cloned = data.clone();
+            cloned.tweak.coords.push(b"slnt", target);
+            return Some(Arc::new(cloned));
+        }
+    }
+    None
+}
+
+/// Combine existing variation coords with a bold `wght` coordinate if present.
+fn with_variable_bold(data: &FontData) -> Option<Arc<FontData>> {
+    let font = skrifa::FontRef::from_index(data.font.as_ref(), data.index).ok()?;
+    let wght = font
+        .axes()
+        .iter()
+        .find(|axis| axis.tag() == skrifa::Tag::new(b"wght"))?;
+    if wght.max_value() < 600.0 {
+        return None;
+    }
+    let target = 700.0_f32.clamp(wght.min_value(), wght.max_value());
+    let mut cloned = data.clone();
+    let mut coords: Vec<_> = cloned
+        .tweak
+        .coords
+        .as_ref()
+        .iter()
+        .copied()
+        .filter(|(tag, _)| tag.into_bytes() != *b"wght")
+        .collect();
+    coords.push((skrifa::Tag::new(b"wght"), target));
+    cloned.tweak = FontTweak {
+        coords: VariationCoords::new(coords),
+        ..cloned.tweak
+    };
+    Some(Arc::new(cloned))
+}
+
+fn query_italic_face(database: &Database, family: &str, weight: Weight) -> Option<ID> {
+    for style in [Style::Italic, Style::Oblique] {
+        if let Some(id) = query_face(database, family, weight, style)
+            && database.face(id).is_some_and(|f| f.style != Style::Normal)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn resolve_primary(database: &Database, family: &str) -> Option<PrimaryFaces> {
+    let regular_id = query_face(database, family, Weight::NORMAL, Style::Normal)?;
+    let regular = load_face_data(database, regular_id)?;
+
+    // Static bold if a genuinely bolder upright face exists; otherwise try
+    // variable `wght`; otherwise fall back to regular.
+    let static_bold = query_face(database, family, Weight::BOLD, Style::Normal)
+        .filter(|&id| {
+            id != regular_id
+                && database
+                    .face(id)
+                    .is_some_and(|f| f.style == Style::Normal && f.weight >= Weight::SEMIBOLD)
+        })
+        .and_then(|id| load_face_data(database, id));
+    let bold = static_bold
+        .or_else(|| synthesize_variable_bold(&regular))
+        .unwrap_or_else(|| regular.clone());
+
+    // Static italic/oblique if present; otherwise try variable `ital`/`slnt`.
+    let italic_id = query_italic_face(database, family, Weight::NORMAL);
+    let italic = italic_id
+        .and_then(|id| load_face_data(database, id))
+        .or_else(|| synthesize_variable_italic(&regular));
+
+    // Static bold-italic if a genuinely bold italic face exists; otherwise try
+    // variable `wght` on the italic face, or combined `wght`+`ital`/`slnt`.
+    let bold_italic = query_italic_face(database, family, Weight::BOLD)
+        .filter(|&id| {
+            Some(id) != italic_id
+                && database
+                    .face(id)
+                    .is_some_and(|f| f.weight >= Weight::SEMIBOLD)
+        })
+        .and_then(|id| load_face_data(database, id))
+        .or_else(|| italic.as_deref().and_then(with_variable_bold));
+
+    Some(PrimaryFaces {
+        regular,
+        bold,
+        italic,
+        bold_italic,
+    })
+}
+
+fn resolve_fallback_family(database: &Database, family: &str) -> Option<FallbackFaces> {
+    let primary = resolve_primary(database, family)?;
+    let bold = (!Arc::ptr_eq(&primary.bold, &primary.regular)).then_some(primary.bold);
+    Some(FallbackFaces {
+        name: family.to_owned(),
+        regular: primary.regular,
+        bold,
+        italic: primary.italic,
+        bold_italic: primary.bold_italic,
+    })
+}
+
+fn is_excluded_fallback(face: &fontdb::FaceInfo) -> bool {
+    if face.post_script_name.contains("LastResort")
+        || face.post_script_name == "AppleColorEmoji"
+    {
+        return true;
+    }
+    face.families
+        .iter()
+        .any(|(name, _)| name.contains("LastResort") || name == "Apple Color Emoji")
+}
+
+fn fallback_key(face: &fontdb::FaceInfo) -> String {
+    if !face.post_script_name.is_empty() {
+        format!("System Fallback: {}#{}", face.post_script_name, face.index)
+    } else if let Some((family, _)) = face.families.first() {
+        format!("System Fallback: {family}#{}", face.index)
+    } else {
+        format!("System Fallback: {:?}#{}", face.id, face.index)
+    }
+}
+
+fn source_tier(source: &Source, home: Option<&Path>) -> u8 {
+    let path = match source {
+        Source::File(p) => p.as_path(),
+        Source::Binary(_) => return 0,
+    };
+    if let Some(home) = home
+        && path.starts_with(home)
+    {
+        return 0; // User-installed fonts (~/Library/Fonts, ~/.local/share/fonts, etc.)
+    }
+    let s = path.to_string_lossy();
+    if s.starts_with("/Library/Fonts") || s.starts_with("/usr/local/share/fonts") {
+        return 1; // Local machine fonts
+    }
+    2 // OS system fonts (/System/Library/Fonts, /usr/share/fonts, etc.)
+}
+
+fn known_fallback_rank(family: &str) -> u8 {
+    match family {
+        // Monospace & technical/math/symbol fonts first
+        "Menlo" | "SF Mono" | "Apple Symbols" | "STIX Two Math" | "STIX Two Text"
+        | "STIXGeneral" | "DejaVu Sans Mono" | "DejaVu Sans" | "Symbola" => 0,
+        // Clean broad-coverage system UI / script fonts
+        "PingFang SC" | "PingFang TC" | "PingFang HK" | "Hiragino Sans"
+        | "Apple SD Gothic Neo" | "Arial Unicode MS" | "Geneva" | "Lucida Grande"
+        | "Helvetica Neue" | "Noto Sans" | "Noto Sans Mono" | "Noto Sans Symbols"
+        | "Noto Sans Symbols 2" => 1,
+        name if name.starts_with("Noto ") || name.starts_with("Hiragino ") => 2,
+        _ => 3,
+    }
+}
+
+fn build_fallback_ranges(bytes: &[u8], index: u32) -> Option<Vec<(u32, u32)>> {
+    let font = skrifa::FontRef::from_index(bytes, index).ok()?;
+    let outlines = font.outline_glyphs();
+    // Skip bitmap-only fonts (Apple Color Emoji sbix, CBDT, etc.) that epaint can't draw.
+    outlines.format()?;
+    let mut codepoints: Vec<u32> = font
+        .charmap()
+        .mappings()
+        .filter_map(|(cp, gid)| {
+            (cp >= 0x80 && gid != skrifa::GlyphId::NOTDEF && outlines.get(gid).is_some())
+                .then_some(cp)
+        })
+        .collect();
+    if codepoints.is_empty() {
+        return None;
+    }
+    codepoints.sort_unstable();
+    codepoints.dedup();
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for cp in codepoints {
+        if let Some(last) = ranges.last_mut()
+            && cp == last.1 + 1
+        {
+            last.1 = cp;
+        } else {
+            ranges.push((cp, cp));
+        }
+    }
+    Some(ranges)
 }
 
 impl Catalog {
@@ -114,12 +552,70 @@ impl Catalog {
             }
             *families.entry(name.clone()).or_insert(true) &= face.monospaced;
         }
+
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let mut candidates: Vec<(
+            (u8, u8, u8, u16, u8, u8, String),
+            ID,
+            String,
+        )> = database
+            .faces()
+            .filter(|face| !is_excluded_fallback(face))
+            .map(|face| {
+                let family = face
+                    .families
+                    .first()
+                    .map(|(n, _)| n.as_str())
+                    .unwrap_or("");
+                let tier = source_tier(&face.source, home.as_deref());
+                let hidden_rank = u8::from(family.starts_with('.'));
+                let style_rank = match face.style {
+                    Style::Normal => 0,
+                    Style::Oblique => 1,
+                    Style::Italic => 2,
+                };
+                let weight_dist = face.weight.0.abs_diff(Weight::NORMAL.0);
+                let mono_rank = u8::from(!face.monospaced);
+                let known_rank = known_fallback_rank(family);
+                let key = fallback_key(face);
+                (
+                    (
+                        tier,
+                        hidden_rank,
+                        style_rank,
+                        weight_dist,
+                        known_rank,
+                        mono_rank,
+                        family.to_owned(),
+                    ),
+                    face.id,
+                    key,
+                )
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut fallbacks = Vec::new();
+        let mut seen_keys = HashSet::new();
+        for (_, id, key) in candidates {
+            if !seen_keys.insert(key.clone()) {
+                continue;
+            }
+            if let Some(ranges) = database
+                .with_face_data(id, build_fallback_ranges)
+                .flatten()
+            {
+                fallbacks.push(FallbackFace { id, key, ranges });
+            }
+        }
+
         Self {
             database,
             families: families
                 .into_iter()
                 .map(|(name, monospaced)| InstalledFamily { name, monospaced })
                 .collect(),
+            fallbacks,
         }
     }
 }
@@ -184,8 +680,9 @@ mod tests {
         world.run_system_once(poll).unwrap();
         assert!(world.resource::<InstalledFonts>().loading());
         assert!(world.resource::<InstalledFonts>().families().is_empty());
-        assert!(resolve(&world, Some("Anything")).is_none());
-        assert!(!primary(&resolve(&world, None).unwrap()));
+        assert!(resolve(&world, Some("Anything"), &[]).is_none());
+        assert!(resolve(&world, None, &["Anything".into()]).is_none());
+        assert!(!primary(&resolve(&world, None, &[]).unwrap()));
 
         release.send(()).unwrap();
         finish(&mut world);
@@ -196,15 +693,15 @@ mod tests {
         };
         assert!(family.monospaced);
         let name = family.name.clone();
-        assert!(primary(&resolve(&world, Some(&name)).unwrap()));
-        assert!(!primary(&resolve(&world, Some("Missing family")).unwrap()));
-        assert!(!primary(&resolve(&world, Some(DEFAULT_FAMILY)).unwrap()));
+        assert!(primary(&resolve(&world, Some(&name), &[]).unwrap()));
+        assert!(!primary(&resolve(&world, Some("Missing family"), &[]).unwrap()));
+        assert!(!primary(&resolve(&world, Some(DEFAULT_FAMILY), &[]).unwrap()));
     }
 
     #[test]
     fn without_discovery_a_named_family_is_bedfont() {
         let world = World::new();
-        assert!(!primary(&resolve(&world, Some("Anything")).unwrap()));
+        assert!(!primary(&resolve(&world, Some("Anything"), &[]).unwrap()));
     }
 
     #[test]
@@ -218,8 +715,8 @@ mod tests {
         context.set_fonts(installed.definitions(&family).unwrap());
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             ui.fonts_mut(|fonts| {
-                let regular = egui::FontId::monospace(15.5);
-                let bold = monospace_bold(15.5);
+                let regular = egui::FontId::monospace(13.5);
+                let bold = monospace_bold(13.5);
                 assert_eq!(fonts.row_height(&regular), fonts.row_height(&bold));
                 assert_eq!(
                     fonts.glyph_width(&regular, 'M'),
@@ -237,6 +734,77 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(installed.definitions("Missing family").is_none());
+    }
+
+    #[test]
+    fn fallback_lookup_finds_installed_font_covering_a_missing_symbol() {
+        let mut world = World::new();
+        world.insert_resource(InstalledFonts::discover(|| {
+            let mut db = Database::new();
+            db.load_font_data(
+                include_bytes!("../../assets/fonts/DejaVuSansMono.ttf").to_vec(),
+            );
+            db
+        }));
+        finish(&mut world);
+        let installed = world.resource::<InstalledFonts>();
+        let loaded = HashSet::new();
+        let (key, data) = installed
+            .find_fallback_in_catalog('✢', &loaded)
+            .expect("DejaVu Sans Mono covers ✢");
+        assert!(crate::fonts::face_covers(&data, '✢'));
+        // Already-loaded faces aren't returned again.
+        let loaded = HashSet::from([key]);
+        assert!(installed.find_fallback_in_catalog('✢', &loaded).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_menlo_resolves_real_bold_italic_and_bold_italic_faces() {
+        let path = Path::new("/System/Library/Fonts/Menlo.ttc");
+        if !path.exists() {
+            return;
+        }
+        let mut db = Database::new();
+        db.load_font_file(path).unwrap();
+        let primary = resolve_primary(&db, "Menlo").expect("Menlo resolved");
+        assert!(primary.italic.is_some(), "Menlo must resolve a real italic face");
+        assert!(
+            primary.bold_italic.is_some(),
+            "Menlo must resolve a real bold-italic face"
+        );
+        let defs = crate::fonts::build(Some(primary), &[]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(defs);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (font, faux) =
+                crate::fonts::styled(ui.ctx(), egui::FontId::monospace(13.5), false, true);
+            assert_eq!(font, crate::fonts::monospace_italic(13.5));
+            assert!(!faux, "real italic face must disable synthetic slant");
+
+            let (font, faux) =
+                crate::fonts::styled(ui.ctx(), egui::FontId::monospace(13.5), true, true);
+            assert_eq!(font, crate::fonts::monospace_bold_italic(13.5));
+            assert!(!faux, "real bold-italic face must disable synthetic slant");
+
+            ui.fonts_mut(|fonts| {
+                let regular = fonts.layout_no_wrap(
+                    "italic".into(),
+                    egui::FontId::monospace(13.5),
+                    egui::Color32::WHITE,
+                );
+                let italic = fonts.layout_no_wrap(
+                    "italic".into(),
+                    crate::fonts::monospace_italic(13.5),
+                    egui::Color32::WHITE,
+                );
+                assert_ne!(
+                    regular.rows[0].visuals.mesh, italic.rows[0].visuals.mesh,
+                    "real italic face must produce distinct glyph geometry"
+                );
+            });
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

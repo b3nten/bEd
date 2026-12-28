@@ -31,15 +31,11 @@ use bedtime_ui::{BuiltinIcon, Row, Space, Spinner, Table, Text, Tip, UiContext, 
 use bevy::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
-/// The status bar is compact: this fraction of the body font (about 10pt at
-/// the default 15.5pt), so it scales with the surface's font size and zoom.
-const STATUS_FONT_SCALE: f32 = 10.0 / 15.5;
-
 /// Room above and below the status bar's text, as a fraction of its font.
 const STATUS_PADDING_SCALE: f32 = 0.3;
 
 fn status_size(context: &UiContext<'_>) -> f32 {
-    context.metrics.font_size * STATUS_FONT_SCALE
+    theme::small_font(context.metrics)
 }
 
 fn status_padding(context: &UiContext<'_>) -> f32 {

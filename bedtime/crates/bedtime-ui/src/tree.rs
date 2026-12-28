@@ -69,7 +69,7 @@ pub fn item_rect(
     )
 }
 
-/// The rounded fill behind a hovered or selected item, fading with the
+/// The cursor behind a hovered or selected item, fading with the
 /// motion policy. Every tree (and Search's matches) uses it.
 pub fn paint_highlight(
     ui: &egui::Ui,
@@ -90,7 +90,13 @@ pub fn paint_highlight(
         },
     );
     if selected || response.hovered() {
-        painter.rect_filled(rect, visuals.corner_radius, fill);
+        let ink = theme::color(context.theme.palette.accent);
+        crate::retro::cursor(
+            painter,
+            rect,
+            fill,
+            ink.gamma_multiply(if selected { 1.0 } else { 0.5 }),
+        );
     }
 }
 
@@ -130,14 +136,21 @@ pub fn paint_row(
                 egui::pos2(x + 14.0, rect.top() + 1.0),
                 egui::pos2(name_x + galley.size().x + 4.0, rect.bottom() - 1.0),
             );
-            paint_highlight(
-                ui,
-                &painter,
-                context,
-                label_rect.intersect(rect.shrink(1.0)),
-                response,
-                row.selected,
-            );
+            let label_rect = label_rect.intersect(rect.shrink(1.0));
+            paint_highlight(ui, &painter, context, label_rect, response, row.selected);
+            // The item ends just past the last glyph. Dissolve the selection
+            // into the unused space instead of stippling over the filename.
+            if row.selected {
+                let mut tail = label_rect;
+                tail.min.x = label_rect.right();
+                tail.max.x = rect.right() - 1.0;
+                crate::retro::dither(
+                    &painter,
+                    tail,
+                    theme::color(context.theme.palette.accent).gamma_multiply(0.32),
+                    true,
+                );
+            }
         }
         painter.galley(
             egui::pos2(name_x, rect.center().y - galley.size().y / 2.0),

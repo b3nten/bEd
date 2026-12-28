@@ -43,7 +43,7 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, panel: Entity, knobs: &mut Kno
         return;
     }
     let size = view.physical_size;
-    ui.add(Text::caption(format!("{} × {} physical pixels", size.x, size.y)).muted());
+    ui.add(Text::small(format!("{} × {} physical pixels", size.x, size.y)).muted());
     let id = ui.make_persistent_id("light");
     let mut center = ui
         .data(|data| data.get_temp(id))

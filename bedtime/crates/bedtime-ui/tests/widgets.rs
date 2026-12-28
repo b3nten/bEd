@@ -24,7 +24,7 @@ fn controls_share_one_size_and_labelled_buttons_have_a_minimum_width() {
         assert_eq!(item.rect.height(), Control::height(ui));
         assert!(Control::icon(ui) > Control::font(ui));
         assert!((TextRole::Body.size(ui) - Control::font(ui)).abs() < 1e-4);
-        assert!(TextRole::Caption.size(ui) < TextRole::Body.size(ui));
+        assert!(TextRole::Small.size(ui) < TextRole::Body.size(ui));
         assert!(TextRole::Heading.size(ui) > TextRole::Title.size(ui));
         // An icon alone is square.
         let icon = ui.add(Button::icon_only(bedtime_ui::BuiltinIcon::Close, "Close"));

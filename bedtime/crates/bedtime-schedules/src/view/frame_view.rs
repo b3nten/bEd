@@ -226,7 +226,7 @@ fn draw_header(
         };
         let galley = text.layout(
             label,
-            &FontId::proportional(font.size * 0.85),
+            &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
             style::node_text(),
         );
         if text.size(&galley).x < rect.width() - 6.0 {
@@ -970,7 +970,7 @@ fn draw_arcs(
         hovered_col,
         selected_col,
     );
-    let caption = FontId::proportional(font.size * 0.8);
+    let caption = FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE);
     text.text(
         pos2(4.0, axis_y - arc_h - 2.0),
         Align2::LEFT_BOTTOM,
@@ -1013,7 +1013,7 @@ pub fn component_explorer(
     };
     let seq = &cache.seq;
     let c = &snapshot.components[comp as usize];
-    ui.add(Text::caption(&c.name).wrap());
+    ui.add(Text::small(&c.name).wrap());
     ui.add(
         Text::new(if c.is_resource {
             "resource"

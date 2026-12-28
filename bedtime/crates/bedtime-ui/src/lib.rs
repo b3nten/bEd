@@ -30,6 +30,7 @@ mod macos_output;
 pub mod markdown;
 mod motion;
 pub mod picker;
+mod retro;
 mod runtime;
 pub mod stories;
 pub mod tokens;
@@ -126,30 +127,21 @@ pub fn rainbow_ink(ui: &egui::Ui, motion: MotionPolicy) -> egui::Color32 {
     ])
 }
 
-/// Shared filled disclosure triangle; openness rotates right to down.
+/// Three frames of the disclosure sprite, facing right through down.
 pub fn paint_chevron(
     painter: &egui::Painter,
     center: egui::Pos2,
     openness: f32,
     ink: egui::Color32,
 ) {
-    let angle = openness * std::f32::consts::FRAC_PI_2;
-    let rotate = |p: egui::Vec2| {
-        center
-            + egui::vec2(
-                p.x * angle.cos() - p.y * angle.sin(),
-                p.x * angle.sin() + p.y * angle.cos(),
-            )
+    let rows = if openness < 0.25 {
+        [0b01000, 0b01100, 0b01110, 0b01100, 0b01000]
+    } else if openness < 0.75 {
+        [0, 0b00010, 0b00110, 0b01110, 0]
+    } else {
+        [0, 0b11111, 0b01110, 0b00100, 0]
     };
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            rotate(egui::vec2(-2.5, -4.0)),
-            rotate(egui::vec2(2.5, 0.0)),
-            rotate(egui::vec2(-2.5, 4.0)),
-        ],
-        ink,
-        egui::Stroke::NONE,
-    ));
+    retro::sprite(painter, center, 1.5, 5, &rows, ink);
 }
 
 /// bEd's 160 ms expansion (`ease`), including reversals and reduced motion.
@@ -476,8 +468,7 @@ impl<'services> UiFrame<'services> {
         )
     }
 
-    /// An icon button with no background: hovering brightens the icon,
-    /// pressing tints it (titlebar tools).
+    /// An icon button with a pop-up cap on hover (titlebar tools).
     pub fn icon_ink_button(&mut self, icon: impl Into<IconSource>, side: f32) -> egui::Response {
         let icon = icon.into();
         let size = egui::vec2(side, side);
@@ -501,15 +492,25 @@ impl<'services> UiFrame<'services> {
             response.id.with("icon-press"),
             response.is_pointer_button_down_on(),
         );
-        let ink = theme::color(theme::mix(
-            theme::mix(p.muted, p.text, t),
-            p.accent,
-            pressed * 0.4,
-        ));
+        let down = response.is_pointer_button_down_on();
+        let lift = t.max(pressed);
+        if lift > 0.0 {
+            let mut painter = self.ui.painter().clone();
+            painter.multiply_opacity(lift);
+            retro::key(
+                &painter,
+                rect.shrink(1.0),
+                theme::color(p.accent),
+                theme::color(p.border),
+                down,
+            );
+        }
+        let ink = theme::color(theme::mix(p.muted, p.panel_background, lift)).to_opaque();
+        let center = rect.center() + egui::vec2(0.0, if down { 1.0 } else { -lift.round() });
         self.icons
             .lock()
             .unwrap()
-            .paint(self.ui.painter(), &icon, rect.center(), side, ink);
+            .paint(self.ui.painter(), &icon, center, side, ink);
         response
     }
 

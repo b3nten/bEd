@@ -38,7 +38,7 @@ pub(super) fn prepare(current: &mut Option<Documentation>, markup: &Markup, lang
 pub(super) fn style(ui: &mut egui::Ui) {
     // Match bEd's compact documentation typography while keeping native text
     // selection and the active theme's syntax palette.
-    let size = egui::TextStyle::Body.resolve(ui.style()).size * 0.9;
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
     for font in ui.style_mut().text_styles.values_mut() {
         font.size = size;
     }

@@ -105,7 +105,7 @@ fn code(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
         {
             view.find(Some("sample"));
         }
-        ui.add(Text::caption("main.rs · Select text to copy it").muted());
+        ui.add(Text::small("main.rs · Select text to copy it").muted());
     });
     preview(ui, 11.0, |ui| {
         view.show(ui, context);
@@ -127,7 +127,7 @@ fn hex(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
         if ui.add(Button::new("Go to offset")).clicked() {
             view.go_to_offset();
         }
-        ui.add(Text::caption("Try IHDR or 89 50 4E 47").muted());
+        ui.add(Text::small("Try IHDR or 89 50 4E 47").muted());
     });
     preview(ui, 12.0, |ui| {
         let keys = ui.rect_contains_pointer(ui.max_rect()) && !ui.ctx().text_edit_focused();
@@ -137,7 +137,7 @@ fn hex(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
         let offset = view.cursor();
         let byte = PNG[offset as usize];
         ui.add(
-            Text::caption(format!(
+            Text::small(format!(
                 "sample.png · 0x{offset:X} → {byte:02X} hex · {byte} decimal · {byte:08b} binary"
             ))
             .muted()
@@ -176,7 +176,7 @@ export = []"#;
         Format::Toml => ("Cargo.toml", &mut trees.1),
     };
     ui.add(
-        Text::caption(format!(
+        Text::small(format!(
             "{file} · Click a key to select it. Right-click to copy its path or value."
         ))
         .muted()
@@ -264,7 +264,7 @@ fn image(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
         if ui.add(Button::new("Actual size")).clicked() {
             view.actual_size();
         }
-        ui.add(Text::caption("Scroll to zoom. Drag to pan.").muted());
+        ui.add(Text::small("Scroll to zoom. Drag to pan.").muted());
     });
     preview(ui, 13.0, |ui| {
         let keys = ui.rect_contains_pointer(ui.max_rect());
@@ -282,7 +282,7 @@ fn floating(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
         egui::Align2::CENTER_BOTTOM
     };
     ui.add(
-        Text::caption("Use the arrows over the swatch to browse the theme colours.")
+        Text::small("Use the arrows over the swatch to browse the theme colours.")
             .muted()
             .wrap(),
     );
@@ -387,7 +387,7 @@ fn tree_rows(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
                     tree::paint_row(ui, context, row, rect, Some(&response), 1.0, tree::INDENT);
                 }
             });
-            ui.add(Text::caption(format!("Selected: {selected}")).muted());
+            ui.add(Text::small(format!("Selected: {selected}")).muted());
         },
     );
 }
@@ -429,7 +429,7 @@ fn languages(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
     let state = knobs.viewer_state(ui, || (None::<(PickerState, Languages)>, "Rust"));
     let (open, chosen) = &mut *state.lock().unwrap();
     ui.add(
-        Text::caption("Type a few letters, then use the arrow keys and Enter to choose.")
+        Text::small("Type a few letters, then use the arrow keys and Enter to choose.")
             .muted()
             .wrap(),
     );

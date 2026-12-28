@@ -184,7 +184,7 @@ fn toolbar(
 
 fn options_menu(ui: &mut egui::Ui, shown: &mut TodoPanel, state: &mut TodoState) {
     ui.set_min_width(200.0);
-    ui.add(Text::caption("Show as").muted());
+    ui.add(Text::small("Show as").muted());
     {
         let item = ui.add(
             MenuItem::new("Tree")
@@ -208,7 +208,7 @@ fn options_menu(ui: &mut egui::Ui, shown: &mut TodoPanel, state: &mut TodoState)
         item
     };
     ui.add(Separator::new().space(Space::Xs));
-    ui.add(Text::caption("Sort by").muted());
+    ui.add(Text::small("Sort by").muted());
     for sort in TodoSort::ALL {
         {
             let item = ui.add(
@@ -234,7 +234,7 @@ fn options_menu(ui: &mut egui::Ui, shown: &mut TodoPanel, state: &mut TodoState)
         item
     };
     ui.add(Separator::new().space(Space::Xs));
-    ui.add(Text::caption("Show").muted());
+    ui.add(Text::small("Show").muted());
     for tag in TAGS {
         let mut show = !shown.hidden_tags.iter().any(|t| t == tag);
         if {
@@ -445,7 +445,7 @@ fn draw_rows(
                             let galley = ui.painter().layout_no_wrap(
                                 count.to_string(),
                                 egui::FontId::proportional(
-                                    bedtime_ui::theme::control_font(context.metrics) * 0.75,
+                                    bedtime_ui::theme::small_font(context.metrics),
                                 ),
                                 muted_ink,
                             );
@@ -543,11 +543,12 @@ fn paint_item(
     let size = bedtime_ui::theme::control_font(context.metrics);
     let mut x =
         rect.left() + tree::INSET + depth as f32 * tree::INDENT + if list { 4.0 } else { 18.0 };
+    let small = bedtime_ui::theme::small_font(context.metrics);
     let tag = painter.text(
         egui::pos2(x, rect.center().y),
         egui::Align2::LEFT_CENTER,
         item.found.tag,
-        egui::FontId::monospace(size * 0.78),
+        egui::FontId::monospace(small),
         tag_ink(context, item.found.tag),
     );
     x = tag.right() + 8.0;
@@ -557,7 +558,7 @@ fn paint_item(
     } else {
         format!("Ln {}", item.found.line + 1)
     };
-    let place_font = egui::FontId::proportional(size * 0.85);
+    let place_font = egui::FontId::proportional(small);
     // The place gets up to half the row; the text what's left.
     let mut job = egui::text::LayoutJob::single_section(
         place,

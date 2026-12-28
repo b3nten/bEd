@@ -382,8 +382,8 @@ fn queued(ui: &mut egui::Ui, chat: &AcpThread, is_streaming: bool, intents: &mut
                         }
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(Text::caption("Queued").tone(Tone::Accent));
-                        ui.add(Text::caption(queued_preview(queued)).muted().truncate());
+                        ui.add(Text::small("Queued").tone(Tone::Accent));
+                        ui.add(Text::small(queued_preview(queued)).muted().truncate());
                     });
                 });
             });
@@ -440,7 +440,7 @@ fn attached(ui: &mut egui::Ui, rt: &mut AcpRuntime, supports_image: bool) {
     if let Some(err) = &rt.attachment_error {
         let mut dismiss = false;
         Row::new().gap(Space::Xs).show(ui, |ui| {
-            ui.add(Text::caption(err).tone(Tone::Warning).wrap());
+            ui.add(Text::small(err).tone(Tone::Warning).wrap());
             let close = ui.add(Button::icon_only(BuiltinIcon::Close, "Dismiss").ghost());
             if close.clicked() {
                 dismiss = true;
@@ -662,9 +662,9 @@ fn draw_plan_strip(
             for entry in entries {
                 Row::new().gap(Space::Xs).show(ui, |ui| match entry.status {
                     PlanEntryStatus::Completed => {
-                        ui.add(Text::caption("✓").tone(Tone::Success));
+                        ui.add(Text::small("✓").tone(Tone::Success));
                         ui.add(
-                            Text::caption(&entry.content)
+                            Text::small(&entry.content)
                                 .muted()
                                 .strikethrough(true)
                                 .wrap(),
@@ -672,14 +672,14 @@ fn draw_plan_strip(
                     }
                     PlanEntryStatus::InProgress => {
                         ui.add(Spinner::new());
-                        ui.add(Text::caption(&entry.content).wrap());
+                        ui.add(Text::small(&entry.content).wrap());
                     }
                     PlanEntryStatus::Pending => {
-                        ui.add(Text::caption("○").muted());
-                        ui.add(Text::caption(&entry.content).muted().wrap());
+                        ui.add(Text::small("○").muted());
+                        ui.add(Text::small(&entry.content).muted().wrap());
                     }
                     _ => {
-                        ui.add(Text::caption(&entry.content).muted().wrap());
+                        ui.add(Text::small(&entry.content).muted().wrap());
                     }
                 });
             }

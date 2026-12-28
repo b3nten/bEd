@@ -167,22 +167,25 @@ fn default_metrics_are_compact_and_overlays_are_derived() {
     let style = theme.style(&metrics, &ctx.global_style());
     assert_eq!(style.spacing.button_padding, egui::vec2(6.0, 2.0));
     assert_eq!(style.spacing.interact_size.y, 22.0);
-    assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 8.0));
-    assert_eq!(style.spacing.menu_margin, egui::Margin::symmetric(4, 3));
-    assert_eq!(style.spacing.window_margin, egui::Margin::symmetric(8, 6));
+    assert_eq!(style.spacing.item_spacing, egui::vec2(6.0, 6.0));
+    assert_eq!(style.spacing.menu_margin, egui::Margin::symmetric(3, 2));
+    assert_eq!(style.spacing.window_margin, egui::Margin::symmetric(6, 5));
     assert_eq!(
         style.visuals.menu_corner_radius,
         egui::CornerRadius::same(7)
     );
     let size = |kind: egui::TextStyle| style.text_styles[&kind].size;
-    assert!((size(egui::TextStyle::Button) - metrics.font_size * 0.85).abs() < 1e-4);
-    assert!((size(egui::TextStyle::Small) - metrics.font_size * 0.8).abs() < 1e-4);
+    assert!((size(egui::TextStyle::Button) - metrics.font_size).abs() < 1e-4);
+    assert!(
+        (size(egui::TextStyle::Small) - metrics.font_size * crate::theme::SMALL_FONT_SCALE).abs()
+            < 1e-4
+    );
     assert!((size(egui::TextStyle::Heading) - metrics.font_size * 1.2).abs() < 1e-4);
 
     // Overlay spacing follows the zoomed font size; rounding does not.
     let zoomed = metrics.zoomed(2.0);
     let style = theme.style(&zoomed, &ctx.global_style());
-    assert_eq!(style.spacing.menu_margin, egui::Margin::symmetric(8, 6));
+    assert_eq!(style.spacing.menu_margin, egui::Margin::symmetric(7, 5));
     assert_eq!(
         style.visuals.menu_corner_radius,
         egui::CornerRadius::same(7)
@@ -468,7 +471,7 @@ fn dropdown_clears_its_anchor_and_long_lists_still_scroll() {
     let (button, first) = render(0.03, vec![]);
     let popup_rect = ctx.read_response(popup).unwrap().rect;
     assert!(
-        popup_rect.top() >= button.rect.bottom() + 4.0,
+        popup_rect.top() >= button.rect.bottom() + 3.0,
         "Dropdown must have a visible gap below its anchor"
     );
     render(0.04, vec![egui::Event::PointerMoved(popup_rect.center())]);

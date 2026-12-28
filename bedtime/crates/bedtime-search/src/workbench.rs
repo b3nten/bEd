@@ -1320,7 +1320,7 @@ fn option_toggle(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::monospace(bedtime_ui::theme::control_font(context.metrics) * 0.8),
+        egui::FontId::monospace(bedtime_ui::theme::small_font(context.metrics)),
         color(ink),
     );
     (&response).tip(tip);
@@ -1856,7 +1856,7 @@ fn file_row(
     // Where it is, and how many, after the name.
     let relative = relative(root, &found.path);
     let hovered = ui.rect_contains_pointer(rect);
-    let font = egui::FontId::proportional(bedtime_ui::theme::control_font(context.metrics) * 0.85);
+    let font = egui::FontId::proportional(bedtime_ui::theme::small_font(context.metrics));
     let count = ui.painter().layout_no_wrap(
         number(found.matches.len()),
         font.clone(),
@@ -1954,7 +1954,7 @@ fn match_row(
     };
     let right = rect.right() - 8.0 - row_buttons_width(ui, context, buttons.len());
     let x = rect.left() + tree::INSET + tree::INDENT + 18.0;
-    let mono = egui::FontId::monospace(bedtime_ui::theme::control_font(context.metrics) * 0.9);
+    let mono = egui::FontId::monospace(bedtime_ui::theme::control_font(context.metrics));
     let number = ui.painter().layout_no_wrap(
         format!("{}", m.start.0 + 1),
         mono.clone(),

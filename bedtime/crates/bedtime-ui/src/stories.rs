@@ -130,11 +130,11 @@ impl Knobs {
                         ui.add(Checkbox::new(on, *name));
                     }
                     Value::Text(text) => {
-                        ui.add(Text::caption(*name).muted());
+                        ui.add(Text::small(*name).muted());
                         ui.add(TextField::new(text).label(*name).fill_width());
                     }
                     Value::Choice(chosen) => {
-                        ui.add(Text::caption(*name).muted());
+                        ui.add(Text::small(*name).muted());
                         Row::new().gap(Space::Xs).wrap().show(ui, |ui| {
                             for (index, option) in options.iter().enumerate() {
                                 let button = Button::new(option).ghost().selected(*chosen == index);
@@ -272,7 +272,7 @@ fn text_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
                 }) {
                     values[3] = edited;
                 }
-                ui.add(Text::caption(format!("The state is \"{}\"", values[3])).muted());
+                ui.add(Text::small(format!("The state is \"{}\"", values[3])).muted());
             });
         });
     });
@@ -330,7 +330,7 @@ fn select(ui: &mut egui::Ui, knobs: &mut Knobs) {
                         select = select.fill_width();
                     }
                     ui.add_enabled(!disabled, select);
-                    ui.add(Text::caption(format!("Chosen: {}", values.0)).muted());
+                    ui.add(Text::small(format!("Chosen: {}", values.0)).muted());
                 });
                 section(
                     ui,
@@ -340,7 +340,7 @@ fn select(ui: &mut egui::Ui, knobs: &mut Knobs) {
                             !disabled,
                             Select::new(&mut values.1, &LANGUAGES).searchable(),
                         );
-                        ui.add(Text::caption(format!("Chosen: {}", values.1)).muted());
+                        ui.add(Text::small(format!("Chosen: {}", values.1)).muted());
                     },
                 );
                 section(ui, "Nothing chosen yet", |ui| {
@@ -376,7 +376,7 @@ fn segmented(ui: &mut egui::Ui, knobs: &mut Knobs) {
             Column::new().gap(Space::Xl).show(ui, |ui| {
                 section(ui, "With the controls", |ui| {
                     ui.add_enabled(!disabled, Segmented::new(&mut values.0, &VIEWS));
-                    ui.add(Text::caption(format!("Chosen: {}", values.0)).muted());
+                    ui.add(Text::small(format!("Chosen: {}", values.0)).muted());
                 });
                 section(ui, "Two options, named by a function", |ui| {
                     ui.add(Segmented::with(&mut values.2, &[false, true], |slowest| {
@@ -459,7 +459,7 @@ fn slider(ui: &mut egui::Ui, knobs: &mut Knobs) {
                         slider = slider.fill_width();
                     }
                     ui.add_enabled(!disabled, slider);
-                    ui.add(Text::caption(format!("Opacity: {:.2}", values.0)).muted());
+                    ui.add(Text::small(format!("Opacity: {:.2}", values.0)).muted());
                 });
                 section(ui, "Whole numbers", |ui| {
                     Row::new().show(ui, |ui| {
@@ -634,7 +634,7 @@ fn lists(ui: &mut egui::Ui, knobs: &mut Knobs) {
                             }
                         });
                         if !action.is_empty() {
-                            ui.add(Text::caption(&*action).muted());
+                            ui.add(Text::small(&*action).muted());
                         }
                     },
                 );
@@ -658,7 +658,7 @@ fn lists(ui: &mut egui::Ui, knobs: &mut Knobs) {
                             )
                             .keep_open()
                             .show(ui, |ui| {
-                                ui.add(Text::caption("View as").muted());
+                                ui.add(Text::small("View as").muted());
                                 for name in ["List", "Tree"] {
                                     if ui
                                         .add(MenuItem::new(name).checked(*view == name).keep_open())
@@ -859,7 +859,7 @@ fn button(ui: &mut egui::Ui, knobs: &mut Knobs) {
                     if ui.add_enabled(!disabled, button).clicked() {
                         *presses += 1;
                     }
-                    ui.add(Text::caption(format!("Clicks: {presses}")).muted());
+                    ui.add(Text::small(format!("Clicks: {presses}")).muted());
                 },
             );
         });
@@ -986,7 +986,7 @@ fn cards(ui: &mut egui::Ui, knobs: &mut Knobs) {
             Row::new().wrap().show(ui, |ui| {
                 for name in ["main.rs", "notes.md", "Clipboard (640×480)"] {
                     Card::new().small().tone(tone).show(ui, |ui| {
-                        ui.add(Text::caption(name));
+                        ui.add(Text::small(name));
                     });
                 }
             });
@@ -1067,7 +1067,7 @@ fn tokens(ui: &mut egui::Ui, _: &mut Knobs) {
                     let points = space.px(ui);
                     ui.add(Text::new(format!("{space:?}")));
                     block(ui, points.max(1.0), 16.0);
-                    ui.add(Text::caption(format!("{points}")).muted());
+                    ui.add(Text::small(format!("{points}")).muted());
                 });
             }
         });
@@ -1089,7 +1089,7 @@ fn tokens(ui: &mut egui::Ui, _: &mut Knobs) {
                             theme::mix(theme.palette.panel_background, theme.palette.accent, 0.45);
                         ui.painter()
                             .rect_filled(rect, radius.px(ui).min(20.0), theme::color(fill));
-                        ui.add(Text::caption(format!("{radius:?}")).muted());
+                        ui.add(Text::small(format!("{radius:?}")).muted());
                     });
                 }
             });
@@ -1105,7 +1105,7 @@ fn tokens(ui: &mut egui::Ui, _: &mut Knobs) {
                             Radius::Md.px(ui),
                             theme::color(tone.rgba(&theme.palette)),
                         );
-                        ui.add(Text::caption(format!("{tone:?}")).muted());
+                        ui.add(Text::small(format!("{tone:?}")).muted());
                     });
                 }
             });

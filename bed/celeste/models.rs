@@ -347,7 +347,7 @@ pub fn draw(
             if view.catalog.is_none() {
                 Row::new().show(ui, |ui| {
                     ui.add(Spinner::new());
-                    ui.add(Text::caption("Loading models…").muted());
+                    ui.add(Text::small("Loading models…").muted());
                 });
                 return;
             }
@@ -386,7 +386,7 @@ pub fn draw(
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = row_gap;
                     if count == 0 {
-                        ui.add(Text::caption("No matching models.").muted());
+                        ui.add(Text::small("No matching models.").muted());
                     }
                     for (position, index) in shown.into_iter().enumerate() {
                         let entry = &mut picker.entries[index];
@@ -457,7 +457,7 @@ pub fn draw(
                                     name = name.tone(Tone::Accent).strong();
                                 }
                                 ui.add(name);
-                                ui.add(Text::caption(&entry.hint).muted().truncate());
+                                ui.add(Text::small(&entry.hint).muted().truncate());
                             },
                         );
                         let mut right = rect;
@@ -543,7 +543,7 @@ pub fn draw(
                     .get(prompt.entry)
                     .map(|entry| short_name(&entry.config.model).to_owned())
                     .unwrap_or_default();
-                ui.add(Text::caption(format!("Reasoning budget for {model} (tokens)")).muted());
+                ui.add(Text::small(format!("Reasoning budget for {model} (tokens)")).muted());
                 Row::new().gap(Space::Xs).show(ui, |ui| {
                     let field = ui.add(
                         TextField::new(&mut prompt.text)
@@ -577,14 +577,14 @@ pub fn draw(
                     }
                 });
                 if let Some(error) = &prompt.error {
-                    ui.add(Text::caption(error).tone(Tone::Warning));
+                    ui.add(Text::small(error).tone(Tone::Warning));
                 }
             }
             if close_budget {
                 picker.budget = None;
             }
             ui.add(
-                Text::caption("↑↓ Navigate    Enter Apply    Alt+←→ Reasoning    Esc Close")
+                Text::small("↑↓ Navigate    Enter Apply    Alt+←→ Reasoning    Esc Close")
                     .muted()
                     .truncate(),
             );

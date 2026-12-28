@@ -802,7 +802,7 @@ fn response(ui: &mut egui::Ui, d: &mut Draw, received: &Received) {
                 .on_hover_text("The body was longer than the client reads (16 MB).");
         }
     });
-    ui.add(Text::caption(&response.url).muted().truncate());
+    ui.add(Text::small(&response.url).muted().truncate());
     Row::new().show(ui, |ui| {
         let headers = format!("Headers ({})", response.headers.len());
         ui.add(Segmented::with(
@@ -952,7 +952,7 @@ fn body(ui: &mut egui::Ui, d: &mut Draw, received: &Received) {
     };
     // A warning, or (without) a muted remark.
     let note = |ui: &mut egui::Ui, text: String, warning: bool| {
-        let text = Text::caption(text);
+        let text = Text::small(text);
         ui.add(if warning {
             text.tone(Tone::Warning)
         } else {

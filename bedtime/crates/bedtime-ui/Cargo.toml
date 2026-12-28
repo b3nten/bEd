@@ -36,6 +36,8 @@ bevy_world_serialization = { version = "=0.20.0", optional = true }
 bevy = { workspace = true, features = ["std", "bevy_render", "bevy_core_pipeline", "bevy_winit", "bevy_log", "keyboard", "mouse"] }
 egui.workspace = true
 fontdb = { workspace = true, optional = true }
+# The version egui draws text with, for charmap/outline/axis inspection.
+skrifa = "=0.44.0"
 bevy_egui.workspace = true
 # Frame pacing, for `latency`.
 bevy_framepace = "0.23.0"

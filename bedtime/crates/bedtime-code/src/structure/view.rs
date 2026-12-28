@@ -278,7 +278,7 @@ fn toolbar(
                             };
                             state.ignore_caret = !follow;
                             ui.add(Separator::new().space(Space::Xs));
-                            ui.add(Text::caption("Sort by").muted());
+                            ui.add(Text::small("Sort by").muted());
                             {
                                 let item = ui.add(
                                     MenuItem::new("Position")
@@ -303,7 +303,7 @@ fn toolbar(
                             };
                             if !categories.is_empty() {
                                 ui.add(Separator::new().space(Space::Xs));
-                                ui.add(Text::caption("Show").muted());
+                                ui.add(Text::small("Show").muted());
                                 for category in &categories {
                                     let shown = state.hidden & category.bit() == 0;
                                     let item =

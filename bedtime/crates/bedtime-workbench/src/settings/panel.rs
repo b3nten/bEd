@@ -64,7 +64,7 @@ fn settings_panel(
                     .get_resource::<SettingsLocation>()
                     .and_then(|location| (location.0)(world, layer));
                 if let Some(location) = location {
-                    ui.add(Text::caption(location).muted().truncate());
+                    ui.add(Text::small(location).muted().truncate());
                 }
                 let errors = [
                     world.bedtime().settings().error(layer),

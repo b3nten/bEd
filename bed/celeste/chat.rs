@@ -19,8 +19,8 @@ use crate::celeste::state::{
 use crate::celeste::timeline::{self, MarkerKind, MinimapMarker, TranscriptSegment, WorkBurst};
 use crate::celeste::worker::{CelesteConnection, LiveCommand, Request, ServerStatus};
 use bedtime::ui::{
-    BuiltinIcon, Button, Card, Column, Control, Floating, MenuItem, Row, Space, Spinner, Submenu,
-    Text, TextArea, TextField, Tip as _, Tone, UiContext, UiFrame, ViewUi, draw, egui,
+    BuiltinIcon, Button, Card, Column, Floating, MenuItem, Row, Space, Spinner, Submenu,
+    Text, TextArea, TextField, TextRole, Tip as _, Tone, UiContext, UiFrame, ViewUi, draw, egui,
     markdown::{MarkdownStyle, MarkdownView},
     theme,
 };
@@ -541,9 +541,9 @@ fn draw_composer(
                                 celeste_client::PendingKind::Say => "Queued",
                                 celeste_client::PendingKind::Interject => "Steer",
                             };
-                            ui.add(Text::caption(kind).tone(Tone::Accent));
+                            ui.add(Text::small(kind).tone(Tone::Accent));
                             ui.add(
-                                Text::caption(one_line(&pending.text).unwrap_or_default())
+                                Text::small(one_line(&pending.text).unwrap_or_default())
                                     .muted()
                                     .truncate(),
                             );
@@ -750,7 +750,7 @@ fn draw_composer(
                         if let Some(phase) = ambient::live_phase(state) {
                             let color = ambient::mood_glyph_color(phase.mood, context);
                             ambient::paint_celestial_spinner(ui, 14.0, color);
-                            ui.add(Text::caption(phase.label).color(color));
+                            ui.add(Text::small(phase.label).color(color));
                         } else if state.retryable && state.pending.is_empty() {
                             let retry = ui.add(Button::new("Retry").ghost());
                             (&retry).tip("Resume the last interrupted turn");
@@ -759,7 +759,7 @@ fn draw_composer(
                             }
                         } else if !state.attached {
                             if let Some(error) = &state.attach_error {
-                                ui.add(Text::caption(error).tone(Tone::Warning).truncate());
+                                ui.add(Text::small(error).tone(Tone::Warning).truncate());
                             }
                         }
                     });
@@ -786,7 +786,7 @@ fn draw_transcript(
     if let ServerStatus::Error(error) = server {
         Card::new().tone(Tone::Warning).fill_width().show(ui, |ui| {
             ui.add(Text::new("Couldn't reach the Celeste server.").strong());
-            ui.add(Text::caption(error).wrap());
+            ui.add(Text::small(error).wrap());
             ui.add_space(Space::Xs.px(ui));
             if ui.add(Button::new("Retry")).clicked() {
                 state.intents.push(ChatIntent::RetryServer);
@@ -797,7 +797,7 @@ fn draw_transcript(
     if let Some(error) = &state.attach_error {
         Card::new().tone(Tone::Warning).fill_width().show(ui, |ui| {
             ui.add(Text::new("This chat is offline.").strong());
-            ui.add(Text::caption(error).wrap());
+            ui.add(Text::small(error).wrap());
             ui.add_space(Space::Xs.px(ui));
             if ui.add(Button::new("Reconnect")).clicked() {
                 state.intents.push(ChatIntent::Reconnect);
@@ -1145,7 +1145,7 @@ fn draw_transcript(
                 egui::pos2(pill_rect.left() + 24.0, pill_rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 "New activity",
-                egui::FontId::proportional(Control::font(ui) * 0.88),
+                egui::FontId::proportional(TextRole::Small.size(ui)),
                 fg_color,
             );
         }
@@ -1212,7 +1212,7 @@ fn draw_entry(
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.add(
-                                Text::caption("You")
+                                Text::small("You")
                                     .color(theme::color(palette.accent))
                                     .strong(),
                             );
@@ -1372,7 +1372,7 @@ fn draw_burst(
                     let n = burst.touched_paths.len();
                     let noun = if n == 1 { "file" } else { "files" };
                     let files_btn = ui.add(
-                        Text::caption(format!("{n} {noun}"))
+                        Text::small(format!("{n} {noun}"))
                             .color(colors.mint)
                             .clickable(),
                     );
@@ -1394,10 +1394,10 @@ fn draw_burst(
                             }
                         });
                 } else {
-                    ui.add(Text::caption(format!("{total_steps} steps")).color(colors.dim));
+                    ui.add(Text::small(format!("{total_steps} steps")).color(colors.dim));
                 }
                 if burst.failed > 0 {
-                    ui.add(Text::caption(format!("{} failed", burst.failed)).color(colors.rose));
+                    ui.add(Text::small(format!("{} failed", burst.failed)).color(colors.rose));
                 }
             });
             header_rect = hdr.response.rect;
@@ -1569,8 +1569,8 @@ fn draw_celeste_block(
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    ui.add(Text::caption("✦").color(colors.lavender));
-                    ui.add(Text::caption("Celeste").color(colors.lavender).strong());
+                    ui.add(Text::small("✦").color(colors.lavender));
+                    ui.add(Text::small("Celeste").color(colors.lavender).strong());
                 });
             });
         });
@@ -1636,7 +1636,7 @@ fn draw_attachment_chips(
         .text_styles
         .get(&egui::TextStyle::Small)
         .cloned()
-        .unwrap_or_else(|| egui::FontId::proportional(Control::font(ui) * 0.9));
+        .unwrap_or_else(|| egui::FontId::proportional(TextRole::Small.size(ui)));
     let muted = theme::color(palette.muted);
 
     let widths: Vec<f32> = chips
@@ -1684,7 +1684,7 @@ fn draw_attachment_chips(
                                 paint_attachment_thumb(ui, chip.tex_id, chip.attachment);
                                 ui.scope(|ui| {
                                     ui.set_max_width(text_max);
-                                    ui.add(Text::caption(&chip.short).muted().truncate());
+                                    ui.add(Text::small(&chip.short).muted().truncate());
                                 });
                                 if removable {
                                     let close = ui.add(
@@ -1773,7 +1773,7 @@ fn attachment_hover_preview(
             egui::Image::new(egui::load::SizedTexture::new(texture.id(), preview_size))
                 .corner_radius(4.0),
         );
-        ui.add(Text::caption(label).muted());
+        ui.add(Text::small(label).muted());
     });
 }
 
@@ -2043,39 +2043,14 @@ fn detail_block(ui: &mut egui::Ui, index: usize, expanded: bool, add: impl FnOnc
     });
 }
 
-/// Markdown in the transcript, at the same size as the transcript's text
-/// (egui's Body style is the full editor size, larger than a control's text).
+/// Markdown in the transcript.
 pub(super) fn show_markdown(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     view: &mut MarkdownView,
     theme: &bedtime::ui::Theme,
 ) -> Option<String> {
-    let size = Control::font(ui);
-    let mut body = ui
-        .style()
-        .text_styles
-        .get(&egui::TextStyle::Body)
-        .cloned()
-        .unwrap_or_else(|| egui::FontId::new(size, egui::FontFamily::Proportional));
-    body.size = size;
-    let mut mono = ui
-        .style()
-        .text_styles
-        .get(&egui::TextStyle::Monospace)
-        .cloned()
-        .unwrap_or_else(|| egui::FontId::monospace(size));
-    mono.size = size;
-    ui.scope(|ui| {
-        ui.style_mut()
-            .text_styles
-            .insert(egui::TextStyle::Body, body);
-        ui.style_mut()
-            .text_styles
-            .insert(egui::TextStyle::Monospace, mono);
-        view.show_themed(ui, theme, context.metrics.rounding)
-    })
-    .inner
+    view.show_themed(ui, theme, context.metrics.rounding)
 }
 
 pub(super) fn detail_text(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
@@ -2250,7 +2225,7 @@ fn draw_tool(
                 if expanded_read
                     && let Some(note) = result.and_then(|r| r.output.annotation.as_ref())
                 {
-                    ui.add(Text::caption(note).color(colors.dim).truncate());
+                    ui.add(Text::small(note).color(colors.dim).truncate());
                 }
                 return Some(open.rect.left());
             }
@@ -2497,24 +2472,24 @@ fn draw_approval_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                     ui.add(Text::new("Approval needed").tone(Tone::Warning).strong());
                     ui.add(Text::new(&request.call.name).strong());
                     if count > 1 {
-                        ui.add(Text::caption(format!("1 of {count}")).muted());
+                        ui.add(Text::small(format!("1 of {count}")).muted());
                     }
                     if let Some(child) = &request.subagent {
-                        ui.add(Text::caption(format!("Worker: {child}")).tone(Tone::Accent));
+                        ui.add(Text::small(format!("Worker: {child}")).tone(Tone::Accent));
                     }
                 });
             });
         });
 
         ui.add_space(Space::Xs.px(ui));
-        ui.add(Text::caption(details.risk).tone(Tone::Warning).wrap());
+        ui.add(Text::small(details.risk).tone(Tone::Warning).wrap());
         if let Some(reason) = &request.reason {
             let text = if matches!(request.call.name.as_str(), "web_fetch" | "web_search") {
                 reason.clone()
             } else {
                 format!("Reviewer: {reason}")
             };
-            ui.add(Text::caption(text).tone(Tone::Accent).wrap());
+            ui.add(Text::small(text).tone(Tone::Accent).wrap());
         }
 
         ui.add_space(Space::Xs.px(ui));
@@ -2525,7 +2500,7 @@ fn draw_approval_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
             .show(ui, |ui| {
                 if let Some(target) = &details.target {
                     ui.add(
-                        Text::caption(format!("{}: {target}", details.label))
+                        Text::small(format!("{}: {target}", details.label))
                             .wrap()
                             .selectable(),
                     );
@@ -2535,7 +2510,7 @@ fn draw_approval_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                                 continue;
                             }
                             let text = format!("{key}: {}", compact_json(value));
-                            ui.add(Text::caption(text).muted().wrap().selectable());
+                            ui.add(Text::small(text).muted().wrap().selectable());
                         }
                     }
                 } else {
@@ -2545,7 +2520,7 @@ fn draw_approval_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                             .wrap(),
                     );
                     ui.add(
-                        Text::caption(format!("{args:#}"))
+                        Text::small(format!("{args:#}"))
                             .muted()
                             .wrap()
                             .selectable(),
@@ -2595,11 +2570,11 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(Text::heading("Workers"));
                         ui.add(
-                            Text::caption(format!("{running} running · {idle} idle"))
+                            Text::small(format!("{running} running · {idle} idle"))
                                 .tone(Tone::Accent),
                         );
                         if waiting {
-                            ui.add(Text::caption("· waiting").muted());
+                            ui.add(Text::small("· waiting").muted());
                         }
                     });
                 });
@@ -2608,7 +2583,7 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
             ui.add_space(Space::Xs.px(ui));
             if instances.is_empty() {
                 ui.add(
-                    Text::caption(if state.options.worker.is_some() {
+                    Text::small(if state.options.worker.is_some() {
                         "No workers yet. Delegated tasks will appear here."
                     } else {
                         "Choose a worker model to enable delegation."
@@ -2635,7 +2610,7 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                                         }
                                         if instance.queued > 0 {
                                             ui.add(
-                                                Text::caption(format!(
+                                                Text::small(format!(
                                                     "{} queued",
                                                     instance.queued
                                                 ))
@@ -2656,7 +2631,7 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                                                     .strong(),
                                                 );
                                                 let model = ui.add(
-                                                    Text::caption(short_name(&instance.model))
+                                                    Text::small(short_name(&instance.model))
                                                         .muted()
                                                         .truncate(),
                                                 );
@@ -2667,7 +2642,7 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                                 );
                             });
                             if !task.is_empty() {
-                                let summary = ui.add(Text::caption(task).truncate());
+                                let summary = ui.add(Text::small(task).truncate());
                                 (&summary).tip(instance.task.as_str());
                             }
                         }
@@ -2706,7 +2681,7 @@ fn draw_compact_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
         });
         ui.add_space(Space::Xs.px(ui));
         ui.add(
-            Text::caption(
+            Text::small(
                 "Summarize earlier work into a checkpoint. The full transcript stays here.",
             )
             .muted()

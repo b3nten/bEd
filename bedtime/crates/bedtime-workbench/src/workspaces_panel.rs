@@ -121,7 +121,7 @@ impl Panel for WorkspacesPanel {
             .show(ui, |ui| {
                 ui.add(Text::new("Workspaces").strong());
                 ui.add(
-                    Text::caption(if list.is_empty() {
+                    Text::small(if list.is_empty() {
                         "None yet. Open a folder (File → Open Folder…) to make one."
                     } else {
                         "Click one to open it in this window."
@@ -292,7 +292,7 @@ impl Row<'_> {
             ui.add(Text::new(&name).strong());
             // Where it is; the name is already shown.
             let parent = known.folder.parent().unwrap_or(&known.folder);
-            ui.add(Text::caption(abbreviate(parent)).muted().truncate());
+            ui.add(Text::small(abbreviate(parent)).muted().truncate());
         });
         result
     }

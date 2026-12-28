@@ -173,7 +173,7 @@ fn language_servers(
         } else {
             "Changes here apply to this workspace, over the global ones."
         };
-        ui.add(Text::caption(note).muted().wrap());
+        ui.add(Text::small(note).muted().wrap());
         ui.add_space(Space::Xs.px(ui));
         let entries = resolve(layers(world, Some(layer)).iter());
         let states = server_states(&servers);
@@ -450,11 +450,11 @@ fn server_card(
                     }
                 });
             });
-            menu_targets.push(inner.ui.add(Text::caption(&text).color(light).clickable()));
+            menu_targets.push(inner.ui.add(Text::small(&text).color(light).clickable()));
             if let Some(Some(path)) = found {
                 inner
                     .ui
-                    .add(Text::caption(path.display().to_string()).muted().truncate());
+                    .add(Text::small(path.display().to_string()).muted().truncate());
             }
             if expanded {
                 inner.ui.add_space(Space::Xs.px(inner.ui));

@@ -291,7 +291,7 @@ fn draw_json(
             job.wrap.break_anywhere = true;
             selectable_job(ui, job);
             if more > 0 {
-                ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
+                ui.add(Text::small(format!("… {more} more lines")).color(colors.dim));
             }
         },
     );
@@ -497,7 +497,7 @@ fn draw_bash(
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for (text, color) in meta {
-                ui.add(Text::caption(text).color(color));
+                ui.add(Text::small(text).color(color));
             }
         });
     }
@@ -550,7 +550,7 @@ fn terminal_block(
             let job = ansi_job(ui, &lines[..shown], &context.theme.palette, default_fg);
             selectable_job(ui, job);
             if more > 0 {
-                ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
+                ui.add(Text::small(format!("… {more} more lines")).color(colors.dim));
             }
         },
     );
@@ -743,7 +743,6 @@ fn ansi_job(
     default_fg: egui::Color32,
 ) -> egui::text::LayoutJob {
     let mono = mono_font(ui);
-    let bold = mono_bold(ui);
     let mut job = egui::text::LayoutJob::default();
     for (line_index, line) in lines.iter().enumerate() {
         if line_index > 0 {
@@ -782,11 +781,12 @@ fn ansi_job(
             } else {
                 color
             };
-            let font = if span.style.bold {
-                bold.clone()
-            } else {
-                mono.clone()
-            };
+            let (font, faux_italics) = bedtime::ui::fonts::styled(
+                ui.ctx(),
+                mono.clone(),
+                span.style.bold,
+                span.style.italic,
+            );
             let underline = if span.style.underline {
                 egui::Stroke::new(1.0, color)
             } else {
@@ -798,7 +798,7 @@ fn ansi_job(
                 egui::TextFormat {
                     font_id: font,
                     color,
-                    italics: span.style.italic,
+                    italics: faux_italics,
                     underline,
                     ..Default::default()
                 },
@@ -849,7 +849,7 @@ fn draw_read(
         draw_attachments(ui, context, index, &result.output.attachments, colors);
         let caption = result.output.text.trim();
         if !caption.is_empty() {
-            ui.add(Text::caption(caption).color(colors.dim).wrap());
+            ui.add(Text::small(caption).color(colors.dim).wrap());
         }
         return;
     }
@@ -864,7 +864,7 @@ fn draw_read(
             let _ = scroll_markdown(ui, context, index, view);
         });
         if let Some(note) = excerpt.note {
-            ui.add(Text::caption(note).color(colors.dim).wrap());
+            ui.add(Text::small(note).color(colors.dim).wrap());
         }
     } else {
         detail_text(ui, text.trim(), colors.ink);
@@ -888,7 +888,7 @@ fn draw_file_header(
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !note.is_empty() {
-                ui.add(Text::caption(note).color(colors.dim));
+                ui.add(Text::small(note).color(colors.dim));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if let Some(path) = path {
@@ -982,12 +982,12 @@ fn draw_attachments(
                         .clone()
                         .unwrap_or_else(|| "image".to_owned());
                     ui.add(
-                        Text::caption(format!("{name} · {width:.0}×{height:.0}")).color(colors.dim),
+                        Text::small(format!("{name} · {width:.0}×{height:.0}")).color(colors.dim),
                     );
                 }
                 Err(error) => {
                     ui.add(
-                        Text::caption(format!("Couldn't show image: {error}"))
+                        Text::small(format!("Couldn't show image: {error}"))
                             .color(colors.dim)
                             .wrap(),
                     );
@@ -1009,7 +1009,7 @@ fn draw_attachments(
                     frame.icon(BuiltinIcon::Text, icon_side, colors.dim);
                 }
                 ui.add(Text::new(name).color(colors.ink));
-                ui.add(Text::caption(format!("PDF{pages}")).color(colors.dim));
+                ui.add(Text::small(format!("PDF{pages}")).color(colors.dim));
             });
         }
     }
@@ -1127,7 +1127,7 @@ fn draw_code_content(
     colors: &TranscriptColors,
 ) {
     if content.is_empty() {
-        ui.add(Text::caption("(empty file)").color(colors.dim));
+        ui.add(Text::small("(empty file)").color(colors.dim));
         return;
     }
     let lines: Vec<&str> = content.lines().collect();
@@ -1141,7 +1141,7 @@ fn draw_code_content(
         let _ = scroll_markdown(ui, context, index, view);
     });
     if lines.len() > shown {
-        ui.add(Text::caption(format!("… {} more lines", lines.len() - shown)).color(colors.dim));
+        ui.add(Text::small(format!("… {} more lines", lines.len() - shown)).color(colors.dim));
     }
 }
 
@@ -1351,7 +1351,7 @@ fn draw_diff_card(
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !annotation.is_empty() {
-                ui.add(Text::caption(annotation).color(colors.dim));
+                ui.add(Text::small(annotation).color(colors.dim));
             }
             ui.add(Text::new(format!("−{removed}")).color(colors.rose));
             ui.add(Text::new(format!("+{added}")).color(colors.mint));
@@ -1378,7 +1378,7 @@ fn draw_diff_card(
             let job = diff_job(ui, &lines[..shown], colors);
             selectable_job(ui, job);
             if more > 0 {
-                ui.add(Text::caption(format!("… {more} more lines")).color(colors.dim));
+                ui.add(Text::small(format!("… {more} more lines")).color(colors.dim));
             }
         },
     );
@@ -1583,7 +1583,7 @@ fn draw_file_hits(
 ) {
     let count = hits.len();
     ui.add(
-        Text::caption(format!(
+        Text::small(format!(
             "{count} {}",
             if count == 1 { "result" } else { "results" }
         ))
@@ -1628,7 +1628,7 @@ fn draw_file_hits(
         },
     );
     if count > shown {
-        ui.add(Text::caption(format!("… {} more", count - shown)).color(colors.dim));
+        ui.add(Text::small(format!("… {} more", count - shown)).color(colors.dim));
     }
 }
 
@@ -1749,7 +1749,7 @@ fn draw_web_search(
     let text = result.output.text.trim();
     if text.is_empty() || text == "No results found." {
         ui.add(
-            Text::caption(if text.is_empty() {
+            Text::small(if text.is_empty() {
                 "(no results)"
             } else {
                 text
@@ -1822,7 +1822,7 @@ fn draw_skill(
     }
     if !body.trim().is_empty() {
         for line in header {
-            ui.add(Text::caption(line).color(colors.dim).truncate());
+            ui.add(Text::small(line).color(colors.dim).truncate());
         }
         let view = tool.view.get_or_insert_with(|| transcript_markdown(&body));
         ui.push_id(("celeste-tool-md", index), |ui| {

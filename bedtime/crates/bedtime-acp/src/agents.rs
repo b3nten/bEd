@@ -87,7 +87,7 @@ fn draw_agents(
             if names.is_empty() {
                 ui.add(Text::new("No ACP clients are configured.").muted().wrap());
                 ui.add(
-                    Text::caption("Add one in Settings, under Agents.")
+                    Text::small("Add one in Settings, under Agents.")
                         .muted()
                         .wrap(),
                 );
@@ -159,7 +159,7 @@ fn draw_agents(
                                         } else {
                                             ("Close?", "Close")
                                         };
-                                        ui.add(Text::caption(prompt).muted());
+                                        ui.add(Text::small(prompt).muted());
                                         if ui.add(Button::new(label).danger()).clicked() {
                                             commands.queue(move |world: &mut World| {
                                                 delete_thread(world, entity);
@@ -174,15 +174,15 @@ fn draw_agents(
                             }
                             match &connection.status {
                                 ConnectionStatus::Error(err) => {
-                                    ui.add(Text::caption(err).tone(Tone::Warning).wrap());
+                                    ui.add(Text::small(err).tone(Tone::Warning).wrap());
                                 }
                                 ConnectionStatus::Connected if shown == 0 => {
-                                    ui.add(Text::caption("No chats yet.").muted());
+                                    ui.add(Text::small("No chats yet.").muted());
                                 }
                                 ConnectionStatus::Idle | ConnectionStatus::Connecting
                                     if shown == 0 =>
                                 {
-                                    ui.add(Text::caption("Connecting…").muted());
+                                    ui.add(Text::small("Connecting…").muted());
                                 }
                                 _ => {}
                             }
@@ -231,7 +231,7 @@ fn client_header(
                 ui.add(Spinner::new());
             }
             ConnectionStatus::Error(err) => {
-                let label = ui.add(Text::caption("Disconnected").tone(Tone::Warning));
+                let label = ui.add(Text::small("Disconnected").tone(Tone::Warning));
                 (&label).tip(err);
             }
             ConnectionStatus::Idle | ConnectionStatus::Connected => {}

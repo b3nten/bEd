@@ -209,7 +209,7 @@ fn draw_list(
                                     Notice::Error(_) => Tone::Error,
                                     Notice::Note(_) => Tone::Accent,
                                 };
-                                ui.add(Text::caption(notice.text()).tone(tone).wrap());
+                                ui.add(Text::small(notice.text()).tone(tone).wrap());
                                 let close = ui
                                     .add(Button::icon_only(BuiltinIcon::Close, "Dismiss").ghost());
                                 if close.clicked() {
@@ -238,7 +238,7 @@ fn draw_list(
                         ServerStatus::Error(error) => {
                             Card::new().tone(Tone::Warning).fill_width().show(ui, |ui| {
                                 ui.add(Text::new("Couldn't reach the Celeste server.").strong());
-                                ui.add(Text::caption(error).wrap());
+                                ui.add(Text::small(error).wrap());
                                 ui.add_space(Space::Xs.px(ui));
                                 if ui.add(Button::new("Retry")).clicked() {
                                     state.intents.push(ListIntent::RetryServer);
@@ -265,7 +265,7 @@ fn draw_list(
                                 ui.add_space(Space::Lg.px(ui));
                                 ui.add(Text::new("No sessions yet in this folder.").muted().wrap());
                                 ui.add(
-                                    Text::caption("Choose New chat to start one.")
+                                    Text::small("Choose New chat to start one.")
                                         .muted()
                                         .wrap(),
                                 );
@@ -292,7 +292,7 @@ fn draw_list(
                                     .cloned()
                                     .collect();
                                 if sessions.is_empty() {
-                                    ui.add(Text::caption("No matching sessions.").muted());
+                                    ui.add(Text::small("No matching sessions.").muted());
                                 } else {
                                     egui::ScrollArea::vertical()
                                         .id_salt((panel, "celeste-sessions"))

@@ -139,14 +139,15 @@ impl egui::Widget for ListRow {
         );
         fill[3] *= hover.max(chosen);
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, Radius::Md.px(ui), theme::color(fill));
+        let accent = theme::color(p.accent);
+        crate::retro::highlight(
+            &painter,
+            rect,
+            theme::color(fill),
+            accent.gamma_multiply(hover.max(chosen)),
+        );
         if response.has_focus() {
-            painter.rect_stroke(
-                rect,
-                Radius::Md.px(ui),
-                egui::Stroke::new(1.5, theme::color(p.accent)),
-                egui::StrokeKind::Inside,
-            );
+            crate::retro::focus(&painter, rect, accent);
         }
 
         let ink = theme::color(p.text);
@@ -168,7 +169,7 @@ impl egui::Widget for ListRow {
             left += icon_side + gap;
         }
         if let Some((tag, color, widest)) = &self.tag {
-            let font = egui::FontId::monospace(font_size * 0.72);
+            let font = egui::FontId::monospace(TextRole::Small.size(ui));
             let galley = painter.layout_no_wrap(tag.clone(), font.clone(), *color);
             // Every tag's room is the widest one's (the font is monospace).
             let room = galley.size().x / tag.chars().count().max(1) as f32 * widest.max(1.0);
@@ -193,7 +194,7 @@ impl egui::Widget for ListRow {
         if !self.trailing.is_empty() {
             let galley = painter.layout_no_wrap(
                 self.trailing.clone(),
-                egui::FontId::proportional(font_size * 0.85),
+                egui::FontId::proportional(TextRole::Small.size(ui)),
                 theme::color(p.muted),
             );
             right -= galley.size().x;
@@ -209,12 +210,18 @@ impl egui::Widget for ListRow {
         } else {
             egui::Stroke::NONE
         };
+        let (text_font, faux_italics) = crate::fonts::styled(
+            ui.ctx(),
+            egui::FontId::proportional(font_size),
+            false,
+            self.italic,
+        );
         let mut job = egui::text::LayoutJob::single_section(
             self.text.clone(),
             egui::TextFormat {
-                font_id: egui::FontId::proportional(font_size),
+                font_id: text_font,
                 color: ink,
-                italics: self.italic,
+                italics: faux_italics,
                 strikethrough: line,
                 ..Default::default()
             },
@@ -357,7 +364,7 @@ impl egui::Widget for MenuItem {
         let keys = (!self.shortcut.is_empty()).then(|| {
             ui.painter().layout_no_wrap(
                 self.shortcut.clone(),
-                egui::FontId::proportional(font_size * 0.85),
+                egui::FontId::proportional(TextRole::Small.size(ui)),
                 theme::color(p.muted),
             )
         });
@@ -403,14 +410,16 @@ impl egui::Widget for MenuItem {
             target,
             services.motion,
         );
-        let mut fill = theme::mix(
-            p.elevated,
-            if self.danger { p.error } else { p.accent },
-            0.25,
-        );
+        let highlight = if self.danger { p.error } else { p.accent };
+        let mut fill = theme::mix(p.elevated, highlight, 0.25);
         fill[3] *= hover;
         let painter = ui.painter();
-        painter.rect_filled(rect, Radius::Md.px(ui), theme::color(fill));
+        crate::retro::highlight(
+            painter,
+            rect,
+            theme::color(fill),
+            theme::color(highlight).gamma_multiply(hover),
+        );
         let mut left = rect.left() + padding;
         if let Some(source) = &self.icon {
             let pixels = (icon_side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;

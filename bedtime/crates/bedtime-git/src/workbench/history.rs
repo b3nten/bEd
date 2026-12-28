@@ -386,7 +386,7 @@ impl Columns {
     fn new(ui: &egui::Ui, context: &UiContext<'_>, width: f32, lanes: usize) -> Self {
         let size = bedtime_ui::theme::control_font(context.metrics);
         let font = egui::FontId::proportional(size);
-        let small = egui::FontId::proportional((size * 0.86).round());
+        let small = egui::FontId::proportional(bedtime_ui::theme::small_font(context.metrics));
         let measure = |text: &str, font: &egui::FontId| {
             line(ui, text, font.clone(), egui::Color32::WHITE, f32::INFINITY)
                 .size()
@@ -740,7 +740,7 @@ fn draw_file(
     bedtime_ui::tree::paint_highlight(ui, ui.painter(), context, rect, &response, selected);
     let size = bedtime_ui::theme::control_font(context.metrics);
     let font = egui::FontId::proportional(size);
-    let small = egui::FontId::proportional((size * 0.86).round());
+    let small = egui::FontId::proportional(bedtime_ui::theme::small_font(context.metrics));
     let weak = ui.visuals().weak_text_color();
     let y = rect.center().y;
     let palette = &context.theme.palette;

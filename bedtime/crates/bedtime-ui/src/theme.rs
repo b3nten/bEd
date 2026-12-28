@@ -123,6 +123,10 @@ pub struct Metrics {
     /// An installed family (see `fonts::InstalledFonts`); `None` is Bedfont.
     #[serde(default)]
     pub font_family: Option<String>,
+    /// Additional installed families checked right after the primary font,
+    /// ahead of Bedfont and automatic system fallbacks.
+    #[serde(default)]
+    pub fallback_fonts: Vec<String>,
     /// Padding inside a control, and egui's own `button_padding`.
     pub padding: [f32; 2],
     /// Corner radius for ordinary widgets, independent of panels and popups.
@@ -132,8 +136,9 @@ pub struct Metrics {
 impl Default for Metrics {
     fn default() -> Self {
         Self {
-            font_size: 15.5,
+            font_size: 13.5,
             font_family: None,
+            fallback_fonts: Vec::new(),
             padding: [6.0, 2.0],
             rounding: 4.0,
         }
@@ -307,7 +312,7 @@ pub fn dialog_frame(style: &egui::Style) -> egui::Frame {
     let font = style
         .text_styles
         .get(&egui::TextStyle::Body)
-        .map_or(15.5, |font| font.size);
+        .map_or(13.5, |font| font.size);
     let step = space_step(font);
     egui::Frame::popup(style).inner_margin(egui::Margin::symmetric(
         (step * 2.0).round() as i8,
@@ -344,8 +349,7 @@ impl Theme {
             font.size = m.font_size
                 * match kind {
                     egui::TextStyle::Heading => 1.2,
-                    egui::TextStyle::Small => 0.8,
-                    egui::TextStyle::Button => 0.85,
+                    egui::TextStyle::Small => SMALL_FONT_SCALE,
                     _ => 1.0,
                 };
         }
@@ -361,6 +365,15 @@ impl Theme {
         let popup_rounding = (m.rounding + 3.0).round() as u8;
         style.visuals.window_corner_radius = egui::CornerRadius::same(popup_rounding);
         style.visuals.menu_corner_radius = egui::CornerRadius::same(popup_rounding);
+        // Hard offset shadows, as if the overlay were a second screen layer.
+        let shadow = egui::epaint::Shadow {
+            offset: [3, 4],
+            blur: 0,
+            spread: 0,
+            color: Color32::from_black_alpha(105),
+        };
+        style.visuals.popup_shadow = shadow;
+        style.visuals.window_shadow = shadow;
         // Controls are drawn in `surface`. Some themes make it nearly the
         // panel background, which would hide borderless parts (a slider's
         // rail), so lift it toward the text color until it stands out.
@@ -402,9 +415,18 @@ pub(crate) fn distinct(color: Rgba, background: Rgba, toward: Rgba) -> Rgba {
         .unwrap_or_else(|| mix(color, toward, 0.2))
 }
 
-/// The text size of a standard control.
+/// Scale factor for `TextRole::Small` / `TextStyle::Small` (status bar,
+/// badges, captions and micro labels) relative to the base font size.
+pub const SMALL_FONT_SCALE: f32 = 0.85;
+
+/// The text size of a standard control (matches the base font size).
 pub fn control_font(metrics: &Metrics) -> f32 {
-    metrics.font_size * 0.85
+    metrics.font_size
+}
+
+/// The text size of compact secondary chrome: status bar, badges and micro labels.
+pub fn small_font(metrics: &Metrics) -> f32 {
+    metrics.font_size * SMALL_FONT_SCALE
 }
 
 /// The side of an icon beside a standard control's text.

@@ -82,33 +82,30 @@ impl egui::Widget for Checkbox<'_> {
             filled,
         );
         let border = theme::mix(theme::mix(p.border, p.text, 0.4 * hover), p.accent, filled);
-        let radius = Radius::Sm.px(ui).max(2.0);
         let painter = ui.painter();
-        painter.rect(
-            square,
-            radius,
-            theme::color(fill),
-            egui::Stroke::new(1.0, theme::color(border)),
-            egui::StrokeKind::Inside,
-        );
+        crate::retro::well(painter, square, theme::color(fill), theme::color(border));
         if response.has_focus() {
-            painter.rect_stroke(
-                square.expand(2.0),
-                radius + 2.0,
-                egui::Stroke::new(1.5, theme::color(p.accent)),
-                egui::StrokeKind::Inside,
-            );
+            crate::retro::focus(painter, square.expand(2.0), theme::color(p.accent));
         }
         if filled > 0.0 {
-            let mut ink = mark;
-            ink[3] = filled;
-            let stroke = egui::Stroke::new((side / 9.0).max(1.5), theme::color(ink));
-            let at = |x: f32, y: f32| square.min + egui::vec2(x, y) * side;
-            if self.indeterminate && !on {
-                painter.line_segment([at(0.26, 0.5), at(0.74, 0.5)], stroke);
+            let rows = if self.indeterminate && !on {
+                [0, 0, 0b1111111, 0b1111111, 0, 0]
             } else {
-                painter.line(vec![at(0.24, 0.52), at(0.43, 0.7), at(0.77, 0.32)], stroke);
-            }
+                [
+                    0b0000011, 0b0000111, 0b1101110, 0b1111100, 0b0111000, 0b0010000,
+                ]
+            };
+            let cell = side / 10.0;
+            let mut reveal = square;
+            reveal.set_width(side * filled);
+            crate::retro::sprite(
+                &painter.with_clip_rect(reveal),
+                square.center(),
+                cell,
+                7,
+                &rows,
+                theme::color(mark),
+            );
         }
         if let Some(galley) = galley {
             let at = egui::pos2(
@@ -191,23 +188,16 @@ impl egui::Widget for Toggle<'_> {
         );
         let fill = theme::mix(theme::mix(p.border, p.accent, travel), p.text, 0.12 * hover);
         let painter = ui.painter();
-        painter.rect_filled(track, track_size.y / 2.0, theme::color(fill));
+        crate::retro::well(painter, track, theme::color(fill), theme::color(p.border));
         if response.has_focus() {
-            painter.rect_stroke(
-                track.expand(2.0),
-                track_size.y / 2.0 + 2.0,
-                egui::Stroke::new(1.5, theme::color(p.accent)),
-                egui::StrokeKind::Inside,
-            );
+            crate::retro::focus(painter, track.expand(2.0), theme::color(p.accent));
         }
-        painter.circle_filled(
-            egui::pos2(
-                track.left() + track_size.y / 2.0 + travel * (track_size.x - track_size.y),
-                track.center().y,
-            ),
-            track_size.y / 2.0 - 3.0,
-            theme::color(p.text),
+        let center = egui::pos2(
+            track.left() + track_size.y / 2.0 + (travel * (track_size.x - track_size.y)).round(),
+            track.center().y,
         );
+        let thumb = egui::Rect::from_center_size(center, egui::Vec2::splat(track_size.y - 2.0));
+        crate::retro::thumb(painter, thumb, p, hover, false);
         if let Some(galley) = galley {
             let at = egui::pos2(track.right() + gap, rect.center().y - galley.size().y / 2.0);
             painter.galley(at, galley, theme::color(p.text));

@@ -547,7 +547,7 @@ impl<'a> Draw<'a> {
             } else {
                 run.text.clone()
             };
-            job.append(&text, 0.0, self.format(run, font, color));
+            job.append(&text, 0.0, self.format(ui.ctx(), run, font, color));
             if let Some(link) = &run.link {
                 links.push((start..job.text.len(), link.clone()));
             }
@@ -582,18 +582,24 @@ impl<'a> Draw<'a> {
         response
     }
 
-    fn format(&self, run: &Run, font: &egui::FontId, color: egui::Color32) -> egui::TextFormat {
+    fn format(
+        &self,
+        ctx: &egui::Context,
+        run: &Run,
+        font: &egui::FontId,
+        color: egui::Color32,
+    ) -> egui::TextFormat {
         let style = run.style;
+        let italic = style.emphasis || style.image;
+        let (font_id, faux_italics) = if style.code {
+            crate::fonts::styled(ctx, egui::FontId::monospace(font.size), style.strong, italic)
+        } else {
+            crate::fonts::styled(ctx, font.clone(), style.strong, italic)
+        };
         let mut format = egui::TextFormat {
-            font_id: if style.code {
-                egui::FontId::monospace(font.size * 0.95)
-            } else if style.strong && !matches!(font.family, egui::FontFamily::Name(_)) {
-                crate::fonts::monospace_bold(font.size)
-            } else {
-                font.clone()
-            },
+            font_id,
             color,
-            italics: style.emphasis || style.image,
+            italics: faux_italics,
             ..Default::default()
         };
         if style.code {
@@ -667,7 +673,7 @@ impl<'a> Draw<'a> {
                 rect.right_top() + egui::vec2(-6.0, 4.0),
                 egui::Align2::RIGHT_TOP,
                 &code.language,
-                egui::FontId::monospace(self.body.size * 0.75),
+                egui::FontId::monospace(crate::TextRole::Small.size(ui)),
                 self.muted,
             );
         }

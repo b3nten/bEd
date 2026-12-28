@@ -8,7 +8,7 @@ use crate::{ambient, motion, theme, tokens::*};
 /// ui.add(Segmented::new(&mut view, &View::ALL));
 /// ```
 ///
-/// When the segments don't fit in a row they wrap, as separate pills.
+/// When the segments don't fit in a row they wrap, as separate keys.
 #[must_use = "a segmented control does nothing until it's added to a Ui"]
 pub struct Segmented<'a, T> {
     value: &'a mut T,
@@ -66,17 +66,12 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
         let total = widths.iter().sum::<f32>() + 2.0 * INSET;
         let fits = total <= ui.available_width();
         let enabled = ui.is_enabled();
-        let radius = Radius::Md.px(ui);
         let p = services.theme.palette.clone();
         let surface = theme::distinct(p.surface, p.panel_background, p.text);
         let chosen = self.options.iter().position(|option| option == self.value);
         let mut clicked = None;
 
-        let mut segment = |ui: &mut egui::Ui,
-                           index: usize,
-                           rect: egui::Rect,
-                           id: egui::Id,
-                           corners: egui::CornerRadius| {
+        let mut segment = |ui: &mut egui::Ui, index: usize, rect: egui::Rect, id: egui::Id| {
             let mut response = ui.interact(rect, id, egui::Sense::click());
             if let Some(text) = self.hover.get(index).filter(|text| !text.is_empty()) {
                 response = response.on_hover_text(text);
@@ -99,17 +94,20 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
             };
             let hover = animate("hover", response.hovered() || response.has_focus());
             let on = animate("on", selected);
-            let mut fill = theme::mix(theme::mix(surface, p.accent, 0.2), p.selection, on);
-            fill[3] *= hover.max(on);
             let painter = ui.painter();
-            painter.rect_filled(rect, corners, theme::color(fill));
+            let mut face = painter.clone();
+            face.multiply_opacity(if fits { hover.max(on) } else { 1.0 });
+            let fill = theme::mix(surface, p.accent, 0.18 * hover + 0.22 * on);
+            let edge = theme::mix(p.border, p.accent, on);
+            crate::retro::key(
+                &face,
+                rect,
+                theme::color(fill),
+                theme::color(edge),
+                response.is_pointer_button_down_on(),
+            );
             if response.has_focus() {
-                painter.rect_stroke(
-                    rect,
-                    corners,
-                    egui::Stroke::new(1.5, theme::color(p.accent)),
-                    egui::StrokeKind::Inside,
-                );
+                crate::retro::focus(painter, rect, theme::color(p.accent));
             }
             let ink = theme::mix(p.muted, p.text, hover.max(on));
             let galley = galleys[index].clone();
@@ -121,29 +119,19 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
         let mut response = if fits {
             let (track, response) =
                 ui.allocate_exact_size(egui::vec2(total, height), egui::Sense::hover());
-            ui.painter().rect(
+            crate::retro::well(
+                ui.painter(),
                 track,
-                radius,
-                theme::color(theme::mix(p.panel_background, surface, 0.5)),
-                egui::Stroke::new(1.0, theme::color(p.border)),
-                egui::StrokeKind::Inside,
+                theme::color(p.panel_background),
+                theme::color(p.border),
             );
             let mut left = track.left() + INSET;
-            let inner = (radius - 1.0).max(0.0).round() as u8;
-            let last = widths.len().saturating_sub(1);
             for (index, width) in widths.iter().enumerate() {
                 let rect = egui::Rect::from_min_max(
                     egui::pos2(left, track.top() + INSET),
                     egui::pos2(left + width, track.bottom() - INSET),
                 );
-                // Only the outer ends are rounded; joins inside stay square.
-                let corners = egui::CornerRadius {
-                    nw: if index == 0 { inner } else { 0 },
-                    sw: if index == 0 { inner } else { 0 },
-                    ne: if index == last { inner } else { 0 },
-                    se: if index == last { inner } else { 0 },
-                };
-                segment(ui, index, rect, response.id.with(index), corners);
+                segment(ui, index, rect, response.id.with(index));
                 left += width;
             }
             response
@@ -157,13 +145,7 @@ impl<T: PartialEq + Clone> egui::Widget for Segmented<'_, T> {
                             egui::vec2(*width, height - 2.0 * INSET),
                             egui::Sense::hover(),
                         );
-                        segment(
-                            ui,
-                            index,
-                            rect,
-                            response.id.with("segment"),
-                            egui::CornerRadius::same((radius - 1.0).max(0.0).round() as u8),
-                        );
+                        segment(ui, index, rect, response.id.with("segment"));
                     }
                 })
                 .response

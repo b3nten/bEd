@@ -195,7 +195,7 @@ impl<N: Numeric> egui::Widget for Slider<'_, N> {
         let fraction = along(value) as f32;
         let painter = ui.painter();
         let rail_color = theme::distinct(p.border, p.panel_background, p.text);
-        painter.rect_filled(rail, thickness / 2.0, theme::color(rail_color));
+        painter.rect_filled(rail, 0.0, theme::color(rail_color));
         let mut filled = rail;
         let center = if vertical {
             let y = track.bottom() - fraction * track.height();
@@ -206,22 +206,12 @@ impl<N: Numeric> egui::Widget for Slider<'_, N> {
             filled.max.x = x;
             egui::pos2(x, rect.center().y)
         };
-        painter.rect_filled(filled, thickness / 2.0, theme::color(p.accent));
+        painter.rect_filled(filled, 0.0, theme::color(p.accent));
+        let thumb = egui::Rect::from_center_size(center, egui::Vec2::splat(2.0 * knob));
+        crate::retro::thumb(painter, thumb, p, hover, vertical);
         if response.has_focus() {
-            painter.circle_stroke(
-                center,
-                knob + 2.5,
-                egui::Stroke::new(1.5, theme::color(p.accent)),
-            );
+            crate::retro::focus(painter, thumb.expand(2.0), theme::color(p.accent));
         }
-        let mut edge = p.panel_background;
-        edge[3] = 1.0;
-        painter.circle(
-            center,
-            knob + hover,
-            theme::color(theme::mix(p.text, p.accent, 0.25 * hover)),
-            egui::Stroke::new(1.0, theme::color(edge)),
-        );
         response
     }
 }

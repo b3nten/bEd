@@ -520,11 +520,13 @@ impl Tab {
         font: egui::FontId,
         text: String,
     ) -> Arc<egui::Galley> {
+        let (font_id, faux_italics) =
+            crate::fonts::styled(painter.ctx(), font, false, self.style.italic);
         painter.layout_job(egui::text::LayoutJob::single_section(
             text,
             egui::TextFormat {
-                font_id: font,
-                italics: self.style.italic,
+                font_id,
+                italics: faux_italics,
                 // Resolve the animated theme color when painting, without
                 // reshaping or changing the metrics used to measure this tab.
                 color: egui::Color32::PLACEHOLDER,
@@ -1419,6 +1421,21 @@ fn draw(
             tabs_min,
             bar.max + Vec2::Y / frame.ui.ctx().pixels_per_point(),
         )));
+        let focus = frame.animate_bool(
+            frame.ui.id().with(("bar-focus", group.entity)),
+            focused == Some(group.entity),
+        );
+        let accent = crate::theme::color(crate::theme::mix(p.muted, p.accent, focus));
+        let mut grip = er(bar);
+        grip.min.x = x + total + 6.0;
+        grip.max.x -= 9.0;
+        if grip.width() > 12.0 {
+            crate::retro::grip(
+                &tabs_painter,
+                grip,
+                accent.gamma_multiply(0.2 + 0.18 * focus),
+            );
+        }
         for (tab, galley, width, _elided) in labels {
             let target = Rect::from_corners(
                 Vec2::new(x, bar.min.y + PANEL_BORDER_WIDTH),
@@ -1480,22 +1497,30 @@ fn draw(
                 hovered || close_hover,
                 hover_seconds,
             );
-            if hover > 0.0 {
-                let mut tint = p.text;
-                tint[3] = 0.12;
-                let mut background = position;
-                background.min.x = clipped.min.x;
-                background.max.x = clipped.max.x;
-                background.min.y = background.max.y - background.height() * hover;
+            // A selected tab latches up; hovering another previews the lift.
+            let latched = frame.animate_bool(response.id.with("latched"), selected);
+            let lift = hover.max(latched);
+            if lift > 0.0 {
+                let mut face = er(position);
+                face.min.x += 1.0;
+                face.max.y -= 1.0;
+                face.min.y += (1.0 - lift) * face.height();
+                let face = face.intersect(er(bar).shrink2(egui::vec2(1.0, 0.0)));
                 tabs_painter.rect_filled(
-                    er(background),
+                    face,
                     egui::CornerRadius {
-                        sw: 0,
-                        se: 0,
-                        ..egui::CornerRadius::from(settings.rounding)
+                        nw: 4,
+                        ne: 4,
+                        ..Default::default()
                     },
-                    crate::theme::color(tint),
+                    accent.gamma_multiply(0.07 * hover + 0.14 * latched),
                 );
+                if latched > 0.0 && face.width() > 8.0 {
+                    let mut stripe = face.shrink2(egui::vec2(4.0, 0.0));
+                    stripe.set_height(2.0);
+                    stripe.set_width(stripe.width() * latched);
+                    tabs_painter.rect_filled(stripe, 0.0, accent.gamma_multiply(latched));
+                }
             }
             let emphasis = frame.animate_bool_with_duration(
                 response.id.with("text-color"),
@@ -1532,10 +1557,13 @@ fn draw(
                 frame.ui.set_clip_rect(clip);
             }
             if tab.dirty {
-                tabs_painter.circle_filled(
+                crate::retro::sprite(
+                    &tabs_painter,
                     egui::pos2(close.min.x - 5.0, bar.center().y),
-                    2.0,
-                    text,
+                    1.5,
+                    5,
+                    &[4, 14, 31, 14, 4],
+                    crate::theme::color(p.warning),
                 );
             }
             let close_tint = frame.animate_bool_with_duration(
@@ -1545,17 +1573,26 @@ fn draw(
             );
             if emphasis > 0.0 && settings.panel_closure {
                 let c = egui::pos2(close.center().x, bar.center().y);
-                let mut fill = p.elevated;
-                fill[3] *= close_tint;
-                tabs_painter.circle_filled(c, 8.0, crate::theme::color(fill));
-                let text = text.gamma_multiply(emphasis);
-                tabs_painter.line_segment(
-                    [c - egui::vec2(3.0, 3.0), c + egui::vec2(3.0, 3.0)],
-                    egui::Stroke::new(1.0, text),
-                );
-                tabs_painter.line_segment(
-                    [c + egui::vec2(3.0, -3.0), c + egui::vec2(-3.0, 3.0)],
-                    egui::Stroke::new(1.0, text),
+                if close_tint > 0.0 {
+                    let mut close_painter = tabs_painter.clone();
+                    close_painter.multiply_opacity(close_tint);
+                    crate::retro::key(
+                        &close_painter,
+                        egui::Rect::from_center_size(c, egui::Vec2::splat(16.0)),
+                        crate::theme::color(p.error),
+                        crate::theme::color(p.border),
+                        close_pressed,
+                    );
+                }
+                let ink =
+                    crate::theme::color(crate::theme::mix(p.text, p.panel_background, close_tint));
+                crate::retro::sprite(
+                    &tabs_painter,
+                    c,
+                    1.5,
+                    5,
+                    &[17, 10, 4, 10, 17],
+                    ink.to_opaque().gamma_multiply(emphasis),
                 );
             }
             {
@@ -2254,7 +2291,7 @@ mod tests {
             super::tab_bar_height(&metrics),
             crate::theme::control_height(&metrics) + 6.0
         );
-        assert!(crate::theme::control_font(&metrics) < metrics.font_size);
+        assert_eq!(crate::theme::control_font(&metrics), metrics.font_size);
     }
 
     #[test]

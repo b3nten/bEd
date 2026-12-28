@@ -5,7 +5,7 @@ use crate::{Theme, fonts, theme, tokens::*};
 /// ```ignore
 /// ui.add(Text::title("Request"));
 /// ui.add(Text::new(error).tone(Tone::Error));
-/// ui.add(Text::caption("3 files").muted());
+/// ui.add(Text::small("3 files").muted());
 /// ```
 #[must_use = "text does nothing until it's added to a Ui"]
 pub struct Text {
@@ -40,8 +40,8 @@ impl Text {
             selectable: None,
         }
     }
-    pub fn caption(text: impl Into<String>) -> Self {
-        Self::new(text).role(TextRole::Caption)
+    pub fn small(text: impl Into<String>) -> Self {
+        Self::new(text).role(TextRole::Small)
     }
     pub fn title(text: impl Into<String>) -> Self {
         Self::new(text).role(TextRole::Title)
@@ -117,14 +117,9 @@ impl egui::Widget for Text {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let theme = Theme::of(ui);
         let size = self.role.size(ui);
-        let bold = fonts::monospace_bold(size);
-        // A context without the UI's fonts (a test's) has no bold.
-        let has_bold = ui.fonts(|fonts| fonts.definitions().families.contains_key(&bold.family));
-        let font = if self.strong.unwrap_or(self.role.strong()) && has_bold {
-            bold
-        } else {
-            egui::FontId::proportional(size)
-        };
+        let strong = self.strong.unwrap_or(self.role.strong());
+        let (font, faux_italics) =
+            fonts::styled(ui.ctx(), egui::FontId::proportional(size), strong, self.italic);
         let color = if self.muted {
             theme.palette.muted
         } else {
@@ -133,7 +128,7 @@ impl egui::Widget for Text {
         let mut text = egui::RichText::new(self.text)
             .font(font)
             .color(self.color.unwrap_or(theme::color(color)));
-        if self.italic {
+        if faux_italics {
             text = text.italics();
         }
         if self.strikethrough {

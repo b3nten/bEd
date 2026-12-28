@@ -250,7 +250,7 @@ fn stories_panel(
                             ui.add_space(Space::Sm.px(ui));
                         }
                         group = Some(preview.group());
-                        ui.add(Text::caption(preview.group()).muted().strong());
+                        ui.add(Text::small(preview.group()).muted().strong());
                     }
                     let row = ListRow::new(preview.name()).selected(index == playground.selected);
                     let clicked = ui.push_id(index, |ui| ui.add(row).clicked()).inner;
@@ -430,7 +430,7 @@ fn dialog(ui: &mut Ui, knobs: &mut Knobs) {
 fn bound(ui: &mut Ui, _: &mut Knobs) {
     Column::new().gap(Space::Xl).show(ui, |ui| {
         Column::new().gap(Space::Sm).show(ui, |ui| {
-            ui.add(Text::caption("ActionButton: the action's label, whether it can run, its keys on hover").muted());
+            ui.add(Text::small("ActionButton: the action's label, whether it can run, its keys on hover").muted());
             Row::new().wrap().show(ui, |ui| {
                 ui.add(ActionButton::<Show<SettingsPanel>>::new());
                 ui.add(ActionButton::<ShowCommandPalette>::new().ghost());
@@ -438,7 +438,7 @@ fn bound(ui: &mut Ui, _: &mut Knobs) {
             });
         });
         Column::new().gap(Space::Sm).show(ui, |ui| {
-            ui.add(Text::caption("SettingToggle: the setting's value, set when it's flipped (see it change in Settings)").muted());
+            ui.add(Text::small("SettingToggle: the setting's value, set when it's flipped (see it change in Settings)").muted());
             ui.add(SettingToggle::<RainbowInk>::new());
             ui.add(SettingToggle::<RainbowInk>::new().checkbox().label("The same setting, as a checkbox"));
         });

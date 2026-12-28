@@ -267,7 +267,7 @@ impl Picker {
                 frame.show(ui, |ui| {
                     ui.set_width(width);
                     if !self.hint.is_empty() {
-                        ui.add(Text::caption(self.hint.as_str()).muted());
+                        ui.add(Text::small(self.hint.as_str()).muted());
                         ui.add_space(4.0);
                     }
                     self.list(ui, context, state, rows, &mut chosen);
@@ -332,7 +332,12 @@ impl Picker {
                     } else {
                         ui.visuals().widgets.hovered.weak_bg_fill
                     };
-                    ui.painter().rect_filled(rect, 4.0, fill);
+                    crate::retro::highlight(
+                        ui.painter(),
+                        rect,
+                        fill,
+                        ui.visuals().selection.stroke.color,
+                    );
                 }
                 if response.clicked() {
                     *chosen = Some(row);

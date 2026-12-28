@@ -183,7 +183,7 @@ fn header(ui: &mut egui::Ui, face: &Face, family: &egui::FontFamily, muted: egui
         credits.push(designer.clone());
     }
     if !credits.is_empty() {
-        ui.add(Text::caption(credits.join(" · ")).color(muted));
+        ui.add(Text::small(credits.join(" · ")).color(muted));
     }
 }
 
@@ -356,7 +356,7 @@ fn glyphs(
                     rect.center_bottom() - egui::vec2(0.0, 8.0),
                     egui::Align2::CENTER_BOTTOM,
                     format!("{:04X}", c as u32),
-                    egui::FontId::monospace(10.0),
+                    egui::FontId::monospace(bedtime_ui::TextRole::Small.size(ui)),
                     muted,
                 );
                 if response.clicked() {
@@ -446,7 +446,7 @@ fn inspector(
                             egui::pos2(canvas.right() - 4.0, at - 2.0),
                             egui::Align2::RIGHT_BOTTOM,
                             name,
-                            egui::FontId::proportional(9.0),
+                            egui::FontId::proportional(bedtime_ui::TextRole::Small.size(ui)),
                             label_ink,
                         );
                     }

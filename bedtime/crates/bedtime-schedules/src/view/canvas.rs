@@ -561,7 +561,7 @@ fn draw(
                     mid + vec2(4.0, 0.0),
                     Align2::LEFT_CENTER,
                     comp_name(snapshot, e.comp),
-                    &FontId::proportional(font.size * 0.85),
+                    &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
                     color,
                 );
             }
@@ -647,7 +647,7 @@ fn draw(
                     pos2(badge_x, rect.min.y + 1.0),
                     Align2::RIGHT_TOP,
                     "?",
-                    &FontId::proportional(font.size * 0.7),
+                    &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
                     style::warn(),
                 );
                 badge_x -= 8.0;
@@ -659,7 +659,7 @@ fn draw(
                     pos2(badge_x, rect.min.y + 1.0),
                     Align2::RIGHT_TOP,
                     "!",
-                    &FontId::proportional(font.size * 0.7),
+                    &FontId::proportional(font.size * bedtime_ui::theme::SMALL_FONT_SCALE),
                     style::ambiguity(),
                 );
             }

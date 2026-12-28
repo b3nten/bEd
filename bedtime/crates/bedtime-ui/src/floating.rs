@@ -134,6 +134,6 @@ impl UiFrame<'_> {
     /// Small, quiet text in a floating bar ("100%", "0:12 / 1:30").
     pub fn floating_label(&mut self, text: impl Into<String>) -> egui::Response {
         self.ui
-            .add(crate::Text::caption(text).muted().unselectable())
+            .add(crate::Text::small(text).muted().unselectable())
     }
 }

@@ -205,9 +205,9 @@ pub(super) fn palette(ui: &mut Ui, knobs: &mut Knobs) {
                         if response.tip(label).clicked() {
                             ui.ctx().copy_text(hex.clone());
                         }
-                        ui.add(Text::caption(name));
+                        ui.add(Text::small(name));
                         if show_hex {
-                            ui.add(Text::caption(hex).muted());
+                            ui.add(Text::small(hex).muted());
                         }
                     });
                 }
@@ -222,7 +222,7 @@ pub(super) fn palette(ui: &mut Ui, knobs: &mut Knobs) {
         ];
         for (index, group) in palette.terminal.chunks(8).enumerate() {
             if index > 0 {
-                ui.add(Text::caption("Bright").muted());
+                ui.add(Text::small("Bright").muted());
             }
             swatches(
                 ui,
@@ -242,7 +242,7 @@ pub(super) fn number_field(ui: &mut Ui, knobs: &mut Knobs) {
     stateful(
         ui,
         "number",
-        || (15.5_f32, 4_u32),
+        || (13.5_f32, 4_u32),
         |ui, (font, indent)| {
             section(ui, "Type a value between 8 and 72", |ui| {
                 ui.add_enabled(
@@ -349,7 +349,7 @@ pub(super) fn menu(ui: &mut Ui, knobs: &mut Knobs) {
 pub(super) fn links(ui: &mut Ui, knobs: &mut Knobs) {
     let role = knobs.choice(
         "Role",
-        &[TextRole::Body, TextRole::Caption, TextRole::Title],
+        &[TextRole::Body, TextRole::Small, TextRole::Title],
     );
     let tip = knobs.text("Tooltip", "Open the egui website in your browser");
     section(ui, "Link with a plain tooltip", |ui| {
@@ -360,7 +360,7 @@ pub(super) fn links(ui: &mut Ui, knobs: &mut Knobs) {
         ui.add(Badge::new("Build status").tone(Tone::Success).dot())
             .tip_ui(|ui| {
                 ui.add(Text::title("All checks passed"));
-                ui.add(Text::caption("12 tests in 1.3 seconds").muted());
+                ui.add(Text::small("12 tests in 1.3 seconds").muted());
                 ui.add(
                     ProgressBar::new(1.0)
                         .width(180.0)

@@ -321,7 +321,7 @@ fn draw(
                 egui::pos2(pointer.x + 6.0, content.top()),
                 egui::Align2::LEFT_TOP,
                 time(at),
-                egui::FontId::monospace(11.0),
+                egui::FontId::monospace(bedtime_ui::TextRole::Small.size(ui)),
                 theme::color(p.muted),
             );
         }
@@ -571,6 +571,11 @@ fn frequency_marks(
 ) {
     let line = theme::color(theme::mix(p.border, p.panel_background, 0.5));
     let ink = theme::color(p.muted);
+    let small = egui::FontId::monospace(
+        egui::TextStyle::Small
+            .resolve(painter.ctx().global_style().as_ref())
+            .size,
+    );
     for (frequency, label) in [(100.0, "100 Hz"), (1000.0, "1 kHz"), (10_000.0, "10 kHz")] {
         let t = frequency_at(sound, frequency);
         if !(0.0..=1.0).contains(&t) {
@@ -582,7 +587,7 @@ fn frequency_marks(
                 egui::pos2(x, rect.bottom() + 6.0),
                 egui::Align2::CENTER_TOP,
                 label,
-                egui::FontId::monospace(10.0),
+                small.clone(),
                 ink,
             );
         } else {
@@ -596,7 +601,7 @@ fn frequency_marks(
                 egui::pos2(rect.left() + 4.0, y - 2.0),
                 egui::Align2::LEFT_BOTTOM,
                 label,
-                egui::FontId::monospace(10.0),
+                small.clone(),
                 ink,
             );
         }

@@ -206,12 +206,18 @@ impl egui::Widget for Button {
             } else {
                 egui::Stroke::NONE
             };
+            let (text_font, faux_italics) = crate::fonts::styled(
+                ui.ctx(),
+                egui::FontId::proportional(font_size),
+                false,
+                self.italic,
+            );
             let mut job = egui::text::LayoutJob::single_section(
                 self.text.clone(),
                 egui::TextFormat {
-                    font_id: egui::FontId::proportional(font_size),
+                    font_id: text_font,
                     color: egui::Color32::PLACEHOLDER,
-                    italics: self.italic,
+                    italics: faux_italics,
                     strikethrough: line,
                     ..Default::default()
                 },
@@ -306,25 +312,36 @@ impl egui::Widget for Button {
                 (fill, p.text, false)
             }
         };
-        let radius = Radius::Md.px(ui);
         let painter = ui.painter();
-        painter.rect_filled(rect, radius, theme::color(fill));
-        if border {
-            painter.rect_stroke(
+        let down = response.is_pointer_button_down_on();
+        let fill = theme::color(fill);
+        let accent = theme::color(p.accent);
+        if self.variant == Variant::Ghost {
+            crate::retro::highlight(
+                painter,
                 rect,
-                radius,
-                egui::Stroke::new(1.0, theme::color(p.border)),
-                egui::StrokeKind::Inside,
+                fill,
+                accent.gamma_multiply(hover.max(press).max(chosen)),
             );
+        } else {
+            let edge = if border {
+                theme::color(theme::mix(p.border, p.accent, hover.max(chosen)))
+            } else {
+                fill.gamma_multiply(0.8)
+            };
+            crate::retro::key(painter, rect, fill, edge, down);
+            if response.hovered() && !down {
+                crate::retro::glint(painter, rect, hover);
+            }
         }
         if response.has_focus() {
-            painter.rect_stroke(
-                rect.expand(2.0),
-                radius + 2.0,
-                egui::Stroke::new(1.5, theme::color(p.accent)),
-                egui::StrokeKind::Inside,
-            );
+            crate::retro::focus(painter, rect.expand(2.0), accent);
         }
+        let rect = if down {
+            rect.translate(egui::Vec2::Y)
+        } else {
+            rect
+        };
 
         let ink = theme::color(if self.muted { p.muted } else { ink });
         let align = if self.dropdown && content > 0.0 {

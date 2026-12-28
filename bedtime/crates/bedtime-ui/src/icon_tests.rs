@@ -221,7 +221,9 @@ fn button_icons_use_the_titlebar_raster_on_whole_pixels() {
             );
             let mut output = ctx.run_ui(default(), |ui| {
                 ui.add_space(0.25);
-                context.frame(ui).icon_ink_button(BuiltinIcon::Folder, 16.0);
+                context
+                    .frame(ui)
+                    .icon_ink_button(BuiltinIcon::Folder, crate::theme::control_icon(&metrics));
                 ui.add(Button::icon_only(BuiltinIcon::Folder, "Folder").ghost());
                 ui.add(Button::new("Files").icon(BuiltinIcon::Folder));
                 ui.add(Button::icon_only(BuiltinIcon::Folder, "Folder").ghost());
@@ -235,6 +237,16 @@ fn button_icons_use_the_titlebar_raster_on_whole_pixels() {
                 .shapes
                 .iter()
                 .filter_map(|paint| match &paint.shape {
+                    // Keycap meshes use egui's white pixel, not an icon raster.
+                    egui::Shape::Mesh(mesh) if mesh.texture_id == egui::TextureId::default() => {
+                        for vertex in &mesh.vertices {
+                            for point in [vertex.pos.x, vertex.pos.y] {
+                                let pixel = point * density;
+                                assert!((pixel - pixel.round()).abs() < 0.001);
+                            }
+                        }
+                        None
+                    }
                     egui::Shape::Mesh(mesh) => Some(mesh),
                     _ => None,
                 })

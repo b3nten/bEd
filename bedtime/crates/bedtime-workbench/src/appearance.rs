@@ -17,7 +17,7 @@ use crate::*;
 use bedtime_persistence::StoreId;
 use bedtime_ui::Tip;
 use bedtime_ui::{
-    BuiltinIcon, Button, Metrics, MotionPolicy, Select, Text, UiContext, egui,
+    BuiltinIcon, Button, Metrics, MotionPolicy, Row, Select, Space, Text, UiContext, egui,
     fonts::DEFAULT_FAMILY,
     theme::{FONT_SIZES, ThemeFolder},
 };
@@ -49,11 +49,20 @@ settings! {
             ui: custom(font_family_row),
             apply: |world, family| world.resource_mut::<AppearanceSettings>().font_family = family.clone(),
         }
+        /// Additional installed font families checked right after the primary
+        /// font, ahead of Bedfont and automatic system fallbacks.
+        pub FallbackFonts: Vec<String> {
+            default: Vec::new(),
+            key: "appearance.fallback_fonts",
+            label: "Fallback fonts",
+            ui: custom(fallback_fonts_row),
+            apply: |world, fallbacks| world.resource_mut::<AppearanceSettings>().fallback_fonts = fallbacks.clone(),
+        }
         pub FontSize: f32 {
-            default: 15.5,
+            default: 13.5,
             key: "appearance.font_size",
             ui: slider(FONT_SIZES).suffix(" pt").decimals(1),
-            apply: |world, size| world.resource_mut::<AppearanceSettings>().font_size = crate::settings::limit(*size, FONT_SIZES, 15.5),
+            apply: |world, size| world.resource_mut::<AppearanceSettings>().font_size = crate::settings::limit(*size, FONT_SIZES, 13.5),
         }
         /// The caret, current line number and selected rows cycle through
         /// colours (repainting continuously while shown).
@@ -113,6 +122,7 @@ pub struct AppearanceSettings {
     pub theme: String,
     pub font_size: f32,
     pub font_family: Option<String>,
+    pub fallback_fonts: Vec<String>,
     /// Rainbow ink for the caret and selection (`MotionPolicy::rainbow`).
     pub rainbow: bool,
     pub window_opacity: f32,
@@ -128,6 +138,7 @@ impl Default for AppearanceSettings {
             theme: String::new(),
             font_size: FontSize::default(),
             font_family: FontFamily::default(),
+            fallback_fonts: FallbackFonts::default(),
             rainbow: RainbowInk::default(),
             window_opacity: WindowOpacity::default(),
             window_blur: WindowBlurEnabled::default(),
@@ -149,6 +160,7 @@ impl Plugin for AppearancePlugin {
         app.init_resource::<AppearanceSettings>()
             .register_setting::<ColorTheme>()
             .register_setting::<FontFamily>()
+            .register_setting::<FallbackFonts>()
             .register_setting::<FontSize>()
             .register_setting::<RainbowInk>()
             .register_setting::<WindowOpacity>()
@@ -401,6 +413,7 @@ fn apply_appearance(
         let metrics = Metrics {
             font_size: appearance.font_size,
             font_family: appearance.font_family.clone(),
+            fallback_fonts: appearance.fallback_fonts.clone(),
             ..default()
         };
         commands
@@ -463,6 +476,116 @@ fn font_family_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, la
     });
 }
 
+/// All installed font families (including non-monospaced symbol/script fonts)
+/// for the fallback list, plus any status note.
+#[cfg(feature = "system-fonts")]
+fn fallback_font_choices(world: &World, chosen: &[String]) -> (Vec<String>, Option<String>) {
+    use bedtime_ui::fonts::InstalledFonts;
+    let installed = world.get_resource::<InstalledFonts>();
+    let families: Vec<String> = installed
+        .map(|fonts| fonts.families())
+        .unwrap_or_default()
+        .iter()
+        .map(|family| family.name.clone())
+        .collect();
+    let missing: Vec<&str> = chosen
+        .iter()
+        .map(String::as_str)
+        .filter(|name| *name != DEFAULT_FAMILY && !families.iter().any(|f| f == name))
+        .collect();
+    let note = match installed {
+        Some(fonts) if fonts.loading() => Some("Loading installed fonts…".to_owned()),
+        Some(fonts) if fonts.error().is_some() => fonts.error().map(str::to_owned),
+        _ if !missing.is_empty() => Some(format!("Not installed: {}", missing.join(", "))),
+        _ => None,
+    };
+    (families, note)
+}
+
+#[cfg(not(feature = "system-fonts"))]
+fn fallback_font_choices(_: &World, _: &[String]) -> (Vec<String>, Option<String>) {
+    (Vec::new(), None)
+}
+
+/// Ordered list of explicit fallback font families, with a searchable picker to
+/// add any installed font (including symbol/Nerd fonts).
+fn fallback_fonts_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer: StoreId) {
+    let chosen = world.bedtime().settings().get_at::<FallbackFonts>(layer);
+    let (families, note) = fallback_font_choices(world, &chosen);
+    row::<FallbackFonts>(ui, world, context, layer, note, |ui, fallbacks| {
+        let mut changed = false;
+        ui.vertical(|ui| {
+            let mut move_up = None;
+            let mut move_down = None;
+            let mut remove = None;
+            let count = fallbacks.len();
+            for (i, name) in fallbacks.iter().enumerate() {
+                Row::new().gap(Space::Xs).show(ui, |ui| {
+                    ui.add(Text::new(name));
+                    if count > 1 {
+                        if ui
+                            .add_enabled(
+                                i > 0,
+                                Button::icon_only(BuiltinIcon::ChevronUp, "Move up").ghost(),
+                            )
+                            .clicked()
+                        {
+                            move_up = Some(i);
+                        }
+                        if ui
+                            .add_enabled(
+                                i + 1 < count,
+                                Button::icon_only(BuiltinIcon::ChevronDown, "Move down").ghost(),
+                            )
+                            .clicked()
+                        {
+                            move_down = Some(i);
+                        }
+                    }
+                    if ui
+                        .add(Button::icon_only(BuiltinIcon::Close, "Remove").ghost())
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = move_up {
+                fallbacks.swap(i - 1, i);
+                changed = true;
+            } else if let Some(i) = move_down {
+                fallbacks.swap(i, i + 1);
+                changed = true;
+            } else if let Some(i) = remove {
+                fallbacks.remove(i);
+                changed = true;
+            }
+
+            let available: Vec<String> = families
+                .iter()
+                .filter(|name| *name != DEFAULT_FAMILY && !fallbacks.contains(name))
+                .cloned()
+                .collect();
+            if !available.is_empty() {
+                let mut picked = String::new();
+                let picker = Select::with(&mut picked, &available, |name| name.clone())
+                    .placeholder("Add fallback font…")
+                    .width(CONTROL_WIDTH);
+                let picker = if available.len() > 12 {
+                    picker.searchable()
+                } else {
+                    picker
+                };
+                if ui.add(picker).changed() && !picked.is_empty() && !fallbacks.contains(&picked) {
+                    fallbacks.push(picked);
+                    changed = true;
+                }
+            }
+        });
+        changed
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,7 +624,7 @@ mod tests {
             .settings_mut()
             .clear::<FontSize>(global)
             .unwrap();
-        assert_eq!(world.resource::<AppearanceSettings>().font_size, 15.5);
+        assert_eq!(world.resource::<AppearanceSettings>().font_size, 13.5);
         // A workspace can choose its own font.
         let workspace = StoreId::of::<Workspace>();
         let settings = world.bedtime_mut().settings_mut();
@@ -519,6 +642,21 @@ mod tests {
             .clear::<FontFamily>(workspace)
             .unwrap();
         assert_eq!(family(world).as_deref(), Some("Menlo"));
+        // Explicit fallback fonts follow global/workspace layering too.
+        let settings = world.bedtime_mut().settings_mut();
+        settings
+            .set::<FallbackFonts>(global, vec!["Symbols Nerd Font".into()])
+            .unwrap();
+        assert_eq!(
+            world.resource::<AppearanceSettings>().fallback_fonts,
+            vec!["Symbols Nerd Font".to_owned()]
+        );
+        world
+            .bedtime_mut()
+            .settings_mut()
+            .clear::<FallbackFonts>(global)
+            .unwrap();
+        assert!(world.resource::<AppearanceSettings>().fallback_fonts.is_empty());
     }
 
     #[test]

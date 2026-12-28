@@ -209,7 +209,7 @@ pub fn draw_slash_menu(
                             text_color
                         }),
                 );
-                row_ui.add(Text::caption(entry.description).muted().truncate());
+                row_ui.add(Text::small(entry.description).muted().truncate());
 
                 if response.clicked() {
                     clicked = Some(entry.command);
