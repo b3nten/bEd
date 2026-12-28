@@ -7,8 +7,8 @@
 //! bidi reordering, and color emoji are not implemented here. Box drawing,
 //! block elements and Braille are drawn to the cell (`sprites`); other glyph
 //! coverage and within-cluster shaping are supplied by the host's egui fonts.
-//! Bold, italic and bold-italic use UI's matching monospace faces when
-//! available, falling back to egui's synthetic italic otherwise.
+//! Bold, italic and bold-italic use UI's matching native monospace faces;
+//! no synthetic italic shear is applied.
 //!
 //! Immutable row Arcs retain prepared galleys/geometry. Selection, focus and
 //! cursor/text blinking are paint overlays and do not invalidate text layout.
@@ -1063,13 +1063,16 @@ impl TerminalView {
             faint_palette: snapshot.faint_palette.clone(),
             reverse: snapshot.modes.reverse,
         };
-        // Galleys contain ephemeral atlas UVs. epaint 0.36 exposes no public
-        // atlas generation through FontsView; Fonts::begin_pass recreates its
-        // galley cache when the atlas fills or TextOptions change, even with
-        // unchanged definitions/DPI. Touch one memoized glyph each visible
-        // frame as a generation witness. Its Arc stays identical on cache hits
-        // (including cursor blinks), and changes after those resets or a fresh
-        // Context. Cache eviction while hidden conservatively rebuilds once.
+        // Galleys contain atlas UVs from the Fonts instance that laid them out.
+        // epaint 0.36 exposes no public atlas generation through FontsView:
+        // Fonts::begin_pass recreates its galley cache when TextOptions change
+        // or the atlas fills, and Context::update_fonts_mut replaces Fonts when
+        // font definitions change (set_fonts, including theme family/fallback
+        // changes) or add_font appends an on-demand fallback; a fresh Context
+        // does the same. Touch one memoized glyph each visible frame as a
+        // generation witness. Its Arc stays identical on cache hits (including
+        // cursor blinks), and changes after those resets. Cache eviction while
+        // hidden conservatively rebuilds once.
         let atlas_probe =
             ui.painter()
                 .layout_no_wrap("M".into(), font.clone(), Color32::TRANSPARENT);
@@ -1594,14 +1597,12 @@ fn prepare_row(
         {
             let bold = cell.mode & ATTR_BOLD != 0 && cell.mode & ATTR_FAINT == 0;
             let italic = cell.mode & ATTR_ITALIC != 0;
-            let (font_id, faux_italics) =
-                bedtime_ui::fonts::styled(painter.ctx(), font.clone(), bold, italic);
+            let font_id = bedtime_ui::fonts::styled(painter.ctx(), font.clone(), bold, italic);
             let mut job = egui::text::LayoutJob::single_section(
                 cell.text.to_string(),
                 egui::TextFormat {
                     font_id,
                     color: fg,
-                    italics: faux_italics,
                     line_height: Some(cell_size.y),
                     ..egui::TextFormat::default()
                 },
@@ -1943,6 +1944,22 @@ mod tests {
         (result.unwrap(), output)
     }
 
+    fn row_galley(
+        view: &TerminalView,
+        snapshot: &TerminalSnapshot,
+        row: usize,
+        col: usize,
+    ) -> Arc<egui::Galley> {
+        let source = &snapshot.lines[row];
+        view.rows[&(Arc::as_ptr(source) as usize)]
+            .clusters
+            .iter()
+            .find(|cluster| cluster.col == col)
+            .and_then(|cluster| cluster.galley.as_ref())
+            .expect("prepared cluster galley")
+            .clone()
+    }
+
     #[test]
     fn immutable_rows_reuse_cluster_galleys_across_cursor_blink_and_selection_changes() {
         let context = context();
@@ -2118,12 +2135,182 @@ mod tests {
     }
 
     #[test]
+    fn fallback_definition_change_invalidates_prepared_rows_with_same_cell_metrics() {
+        // Private-use glyph in the DejaVu Sans fixture but not the bundled fonts.
+        const UNCOVERED: char = '\u{ef00}';
+        let context = context();
+        let mut terminal = Terminal::new_text_only(20, 4);
+        terminal.feed(UNCOVERED.to_string().as_bytes());
+        let snapshot = terminal.snapshot();
+        let mut view = TerminalView::default();
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.0);
+        let prepared = view.prepared_rows;
+        let cell = view.paint_key.as_ref().unwrap().cell;
+        let previous_galley = row_galley(&view, &snapshot, 0, 0);
+        assert!(
+            !context.fonts_mut(|fonts| fonts.has_glyph(&FontId::monospace(14.0), UNCOVERED)),
+            "test character must start uncovered"
+        );
+
+        let mut definitions = bedtime_ui::fonts::definitions();
+        let fallback = "Terminal test fallback";
+        definitions.font_data.insert(
+            fallback.into(),
+            Arc::new(egui::FontData::from_static(include_bytes!(
+                "../../../../tests/fixtures/fonts/DejaVuSans.ttf"
+            ))),
+        );
+        for chain in definitions.families.values_mut() {
+            let pos = 1.min(chain.len());
+            chain.insert(pos, fallback.into());
+        }
+        context.set_fonts(definitions);
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.1);
+        assert_eq!(view.paint_key.as_ref().unwrap().cell, cell);
+        assert_eq!(view.prepared_rows, prepared + snapshot.lines.len());
+        let refreshed_galley = row_galley(&view, &snapshot, 0, 0);
+        assert!(!Arc::ptr_eq(&previous_galley, &refreshed_galley));
+        // The new fallback may also own egui's replacement glyph, in which
+        // case has_glyph reports false. Compare against that glyph directly.
+        let replacement = context.fonts_mut(|fonts| {
+            fonts.layout_no_wrap("\u{10fffd}".into(), FontId::monospace(14.0), Color32::WHITE)
+        });
+        assert_ne!(
+            refreshed_galley.rows[0]
+                .visuals
+                .mesh
+                .vertices
+                .iter()
+                .map(|v| v.uv)
+                .collect::<Vec<_>>(),
+            replacement.rows[0]
+                .visuals
+                .mesh
+                .vertices
+                .iter()
+                .map(|v| v.uv)
+                .collect::<Vec<_>>()
+        );
+        let prepared = view.prepared_rows;
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.2);
+        assert_eq!(view.prepared_rows, prepared);
+        assert!(Arc::ptr_eq(
+            &refreshed_galley,
+            &row_galley(&view, &snapshot, 0, 0)
+        ));
+    }
+
+    #[test]
+    fn styled_face_change_invalidates_prepared_rows_with_same_cell_metrics() {
+        let context = context();
+        let mut terminal = Terminal::new_text_only(20, 4);
+        terminal.feed(b"M\x1b[1mM\x1b[0m");
+        let snapshot = terminal.snapshot();
+        let mut view = TerminalView::default();
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.0);
+        let prepared = view.prepared_rows;
+        let cell = view.paint_key.as_ref().unwrap().cell;
+        let previous_bold = row_galley(&view, &snapshot, 0, 1);
+        let previous_mesh = previous_bold.rows[0].visuals.mesh.clone();
+
+        let mut definitions = bedtime_ui::fonts::definitions();
+        let bold_family = bedtime_ui::fonts::monospace_bold(14.0).family;
+        definitions
+            .families
+            .get_mut(&bold_family)
+            .expect("bold family is registered")
+            .insert(0, "DejaVu Sans Mono".into());
+        context.set_fonts(definitions);
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.1);
+        assert_eq!(view.paint_key.as_ref().unwrap().cell, cell);
+        assert_eq!(view.prepared_rows, prepared + snapshot.lines.len());
+        let refreshed_bold = row_galley(&view, &snapshot, 0, 1);
+        assert!(!Arc::ptr_eq(&previous_bold, &refreshed_bold));
+        assert_ne!(refreshed_bold.rows[0].visuals.mesh, previous_mesh);
+        let prepared = view.prepared_rows;
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.2);
+        assert_eq!(view.prepared_rows, prepared);
+        assert!(Arc::ptr_eq(
+            &refreshed_bold,
+            &row_galley(&view, &snapshot, 0, 1)
+        ));
+    }
+
+    #[test]
+    fn on_demand_fallback_font_invalidates_prepared_rows_and_resolves_glyphs() {
+        const UNCOVERED: char = '\u{03E2}';
+        let context = context();
+        let mut terminal = Terminal::new_text_only(20, 4);
+        terminal.feed(
+            format!(
+                "{UNCOVERED}\x1b[1m{UNCOVERED}\x1b[0m\x1b[3m{UNCOVERED}\x1b[0m\x1b[1m\x1b[3m{UNCOVERED}\x1b[0m"
+            )
+            .as_bytes(),
+        );
+        let snapshot = terminal.snapshot();
+        let mut view = TerminalView::default();
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.0);
+        let prepared = view.prepared_rows;
+        let cell = view.paint_key.as_ref().unwrap().cell;
+        let styles = [
+            FontId::monospace(14.0),
+            bedtime_ui::fonts::monospace_bold(14.0),
+            bedtime_ui::fonts::monospace_italic(14.0),
+            bedtime_ui::fonts::monospace_bold_italic(14.0),
+        ];
+        let previous: Vec<_> = (0..styles.len())
+            .map(|col| row_galley(&view, &snapshot, 0, col))
+            .collect();
+        for style in &styles {
+            assert!(!context.fonts_mut(|fonts| fonts.has_glyph(style, UNCOVERED)));
+        }
+
+        // The runtime appends an on-demand system fallback after drawing an
+        // uncovered glyph, at Lowest priority for every active family.
+        let families = std::iter::once(egui::FontFamily::Proportional)
+            .chain(styles.iter().map(|style| style.family.clone()))
+            .map(|family| egui::epaint::text::InsertFontFamily {
+                family,
+                priority: egui::epaint::text::FontPriority::Lowest,
+            })
+            .collect();
+        context.add_font(egui::epaint::text::FontInsert::new(
+            "System Fallback: terminal test",
+            egui::FontData::from_static(include_bytes!(
+                "../../../../tests/fixtures/fonts/DejaVuSans.ttf"
+            )),
+            families,
+        ));
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.1);
+        assert_eq!(view.paint_key.as_ref().unwrap().cell, cell);
+        assert_eq!(view.prepared_rows, prepared + snapshot.lines.len());
+        let refreshed: Vec<_> = (0..styles.len())
+            .map(|col| row_galley(&view, &snapshot, 0, col))
+            .collect();
+        for (previous, refreshed) in previous.iter().zip(&refreshed) {
+            assert!(!Arc::ptr_eq(previous, refreshed));
+        }
+        for style in &styles {
+            assert!(context.fonts_mut(|fonts| fonts.has_glyph(style, UNCOVERED)));
+        }
+        let prepared = view.prepared_rows;
+        frame(&mut view, &context, &snapshot, vec![], true, true, 0.2);
+        assert_eq!(view.prepared_rows, prepared);
+        for (col, refreshed) in refreshed.iter().enumerate() {
+            assert!(Arc::ptr_eq(
+                refreshed,
+                &row_galley(&view, &snapshot, 0, col)
+            ));
+        }
+    }
+
+    #[test]
     fn real_bold_italic_and_faint_text_stay_on_the_pixel_aligned_grid() {
         for density in [1.0, 1.25, 2.0] {
             let context = context();
             context.set_pixels_per_point(density);
             let mut terminal = Terminal::new_text_only(20, 4);
-            terminal.feed(b"M\x1b[1mM\x1b[3mM\x1b[2mM\x1b[0m");
+            terminal.feed(b"M\x1b[1mM\x1b[0m\x1b[3mM\x1b[0m\x1b[1m\x1b[3mM\x1b[0m\x1b[2mM\x1b[0m");
             let snapshot = terminal.snapshot();
             let mut view = TerminalView::default();
             let mut output = context.run_ui(
@@ -2161,8 +2348,8 @@ mod tests {
                 .collect();
             assert_eq!(
                 text.len(),
-                4,
-                "Bold draws one real glyph, not a second overstrike"
+                5,
+                "Each style draws one real glyph, not a second overstrike"
             );
             let font = FontId::monospace(14.0);
             assert_eq!(text[0].1.galley.job.sections[0].format.font_id, font);
@@ -2170,11 +2357,24 @@ mod tests {
                 text[1].1.galley.job.sections[0].format.font_id,
                 bedtime_ui::fonts::monospace_bold(font.size)
             );
-            assert!(text[2].1.galley.job.sections[0].format.italics);
             assert_eq!(
-                text[3].1.galley.job.sections[0].format.font_id, font,
+                text[2].1.galley.job.sections[0].format.font_id,
+                bedtime_ui::fonts::monospace_italic(font.size)
+            );
+            assert_eq!(
+                text[3].1.galley.job.sections[0].format.font_id,
+                bedtime_ui::fonts::monospace_bold_italic(font.size)
+            );
+            assert_eq!(
+                text[4].1.galley.job.sections[0].format.font_id, font,
                 "Faint suppresses bold weight as well as bold-to-bright color"
             );
+            for (_, glyph) in &text {
+                assert!(
+                    !glyph.galley.job.sections[0].format.italics,
+                    "Styled faces are native; no synthetic italic shear"
+                );
+            }
             let cell = view.paint_key.as_ref().unwrap().cell;
             for (index, (clip, glyph)) in text.iter().enumerate() {
                 for value in [

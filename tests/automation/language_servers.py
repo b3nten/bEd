@@ -74,7 +74,12 @@ with tempfile.TemporaryDirectory() as folder:
         bed.input(at, {"press": "Left"}, {"release": "Left"}, {"press": "Left"}, {"release": "Left"})
 
         until(bed, lambda: bed.exists(contains="rust-analyzer"), "the server shows in the status bar")
-        until(bed, lambda: bed.exists(contains="1 error"), "the type error is reported")
+        window = bed.status()["window"]
+        def bar_labels():
+            return [w.get("label") or w.get("value") or "" for w in bed.widgets()
+                    if w.get("rect") and w["rect"][1] > window["height"] - 40]
+        until(bed, lambda: any("1 error" in label and "rust-analyzer" not in label
+                               for label in bar_labels()), "the type error is reported")
         bed.screenshot("language-servers")
 
         # The caret onto `helper` (line 4, after `    other::`), then F12.

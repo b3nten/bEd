@@ -351,9 +351,7 @@ mod tests {
             name: name.into(),
             arguments: None,
             result: None,
-            expanded: false,
             reviewing: false,
-            view: None,
         })
     }
 
@@ -362,16 +360,13 @@ mod tests {
             name: "read".into(),
             arguments: None,
             result: Some(ToolResult::ok("call-1", "read", ToolOutput::text("ok"))),
-            expanded: false,
             reviewing: false,
-            view: None,
         })
     }
 
     fn reasoning(done: bool) -> Entry {
         Entry::Reasoning(ReasoningRow {
             text: "thinking".into(),
-            expanded: false,
             done,
         })
     }

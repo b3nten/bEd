@@ -4,9 +4,8 @@
 use super::GitSession;
 use crate::{RepositoryOperation, Status};
 use bedtime_ui::BuiltinIcon;
-use bedtime_workbench::status::{GlobalStatus, Tone};
+use bedtime_workbench::status::{GlobalStatus, StatusActivity, Tone};
 use bevy::prelude::*;
-use std::time::Duration;
 
 /// What the item shows, as text.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -61,39 +60,46 @@ fn summary(status: &Status, staged: usize) -> Summary {
 }
 
 /// A global status item (`app.add_global_status`): the branch, with how
-/// far it is from its upstream, the changes, conflicts, a merge or rebase
-/// under way, and the operation running on hover. While Git's panels are open (the
-/// session follows them).
+/// far it is from its upstream, the changes, conflicts, and a merge or
+/// rebase under way. While Git's panels are open (the session follows them).
 pub fn global_item(world: &World, status: &mut GlobalStatus) {
     let Some(session) = world.get_resource::<GitSession>() else {
         return;
     };
-    let view = session
+    let Some(view) = session
         .view
         .as_ref()
-        .filter(|view| !view.status.branch.is_empty());
-    let progress = session.progress();
-    if view.is_none() && progress.is_none() {
+        .filter(|view| !view.status.branch.is_empty())
+    else {
         return;
+    };
+    let item = status.item(BuiltinIcon::GitBranch);
+    item.heading("Git");
+    let summary = summary(&view.status, view.staged_count);
+    item.text(summary.branch.clone());
+    item.row("Branch", summary.branch);
+    item.row("Changes", summary.changes.unwrap_or_else(|| "none".into()));
+    if let Some(conflicts) = summary.conflicts {
+        item.row("Conflicts", conflicts).tone(Tone::Error);
     }
-    status.icon(BuiltinIcon::GitBranch);
-    status.heading("Git");
-    if let Some(view) = view {
-        let summary = summary(&view.status, view.staged_count);
-        status.text(summary.branch.clone());
-        status.row("Branch", summary.branch);
-        status.row("Changes", summary.changes.unwrap_or_else(|| "none".into()));
-        if let Some(conflicts) = summary.conflicts {
-            status.row("Conflicts", conflicts).tone(Tone::Error);
-        }
-        if let Some(operation) = summary.operation {
-            status.row("In progress", operation).tone(Tone::Warning);
-        }
+    if let Some(operation) = summary.operation {
+        item.row("In progress", operation).tone(Tone::Warning);
     }
-    if let Some(progress) = progress {
-        status.row("Running", progress).busy();
-        status.refresh_after(Duration::from_millis(250));
-    }
+}
+
+/// Report Git's running operation as status activity (`"Git"`: `"Fetching…"`).
+pub(super) fn report_activity(
+    session: Option<Res<GitSession>>,
+    activity: Option<ResMut<StatusActivity>>,
+) {
+    let Some(mut activity) = activity else {
+        return;
+    };
+    let progress = session
+        .as_ref()
+        .and_then(|session| session.progress())
+        .map(str::to_owned);
+    activity.set("Git", progress);
 }
 
 #[cfg(test)]

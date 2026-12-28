@@ -11,7 +11,10 @@ use presentation::{ChangeSet, DirectoryKey, Group, RepositoryView, Row};
 pub use presentation::{GitPanelOptions, GroupBy, StagingStyle, ViewMode};
 use std::collections::{BTreeSet, VecDeque};
 
-use crate::{CommitMode, DiffSide, Job, Operation, Output, StatusEntry};
+use crate::{
+    CommitMode, DiffSide, Operation, Output, StatusEntry, failure::remedies,
+    repository::execute_with_cancel,
+};
 use bedtime_workbench::*;
 use bevy::prelude::*;
 use std::{
@@ -50,6 +53,7 @@ impl Plugin for GitPlugin {
             .register_type::<CommitDiffPanel>()
             .add_panel::<HistoryPanel>()
             .add_systems(Update, (update, history::update_diffs))
+            .add_systems(Update, status::report_activity.after(update))
             // The session is the workspace folder's; the next one makes its own.
             .add_systems(OnWorkspaceClose, |world: &mut World| {
                 world.remove_resource::<GitSession>();
@@ -82,7 +86,7 @@ pub struct GitSession {
     options: GitPanelOptions,
     collapsed: BTreeSet<DirectoryKey>,
     projection: Option<(u64, ManagedTask<RepositoryView>)>,
-    scan: Option<(u64, ManagedTask<Result<RepositoryView, String>>)>,
+    scan: Option<(u64, ManagedTask<crate::Result<RepositoryView>>)>,
     epoch: u64,
     refresh: bool,
     last_scan: Instant,
@@ -91,16 +95,22 @@ pub struct GitSession {
     draft: String,
     commit_mode: CommitMode,
     branch_input: String,
-    error: Option<String>,
-    output: String,
+    feedback: Option<Feedback>,
     scans: u64,
     had_panels: bool,
     /// What was asked for while Git was busy, to run in turn.
     queue: VecDeque<Request>,
-    /// Next steps offered with `error`.
-    remedies: Vec<(&'static str, Operation)>,
-    /// `error` is a failed status scan's: the next good scan clears it.
-    scan_failed: bool,
+}
+
+/// A new result replaces the old one. In particular, never show an earlier
+/// commit's success output beside the current operation's failure.
+enum Feedback {
+    Output(String),
+    Failure {
+        error: crate::Error,
+        remedies: Vec<(&'static str, Operation)>,
+    },
+    ScanFailed(crate::Error),
 }
 
 /// Something asked of Git from the panel.
@@ -129,13 +139,10 @@ impl GitSession {
             draft: String::new(),
             commit_mode: CommitMode::default(),
             branch_input: String::new(),
-            error: None,
-            output: String::new(),
+            feedback: None,
             scans: 0,
             had_panels: false,
             queue: VecDeque::new(),
-            remedies: Vec::new(),
-            scan_failed: false,
         }
     }
 
@@ -145,17 +152,22 @@ impl GitSession {
     }
 
     fn fail(&mut self, error: impl Into<String>) {
-        self.error = Some(error.into());
-        self.remedies.clear();
-        self.scan_failed = false;
-        // What was waiting was asked for expecting this to work.
-        self.queue.clear();
+        self.report(Feedback::Failure {
+            error: crate::Error::new(crate::ErrorKind::Failed, error),
+            remedies: Vec::new(),
+        });
     }
 
-    fn dismiss(&mut self) {
-        self.error = None;
-        self.remedies.clear();
-        self.scan_failed = false;
+    fn report(&mut self, feedback: Feedback) {
+        // What was waiting was asked for expecting this to work.
+        self.queue.clear();
+        // Don't lose a failed hook's output to the refresh that follows it.
+        if matches!(feedback, Feedback::ScanFailed(_))
+            && matches!(self.feedback, Some(Feedback::Failure { .. }))
+        {
+            return;
+        }
+        self.feedback = Some(feedback);
     }
 
     /// Whether Git can start an operation now: the status shown is current.
@@ -210,27 +222,21 @@ enum Pending {
     },
     Running {
         operation: Operation,
-        task: ManagedTask<Result<String, String>>,
+        task: ManagedTask<crate::Result<String>>,
         cancel: Arc<AtomicBool>,
     },
 }
 
-fn git_job(
-    root: PathBuf,
-    operation: Operation,
-    cancel: &Cancellation,
-    requested: &AtomicBool,
-) -> Result<Output, String> {
-    let mut job = Job::start(root, operation);
-    loop {
-        if cancel.is_cancelled() || requested.load(Ordering::Acquire) {
-            job.cancel();
-        }
-        if let Some(result) = job.try_result() {
-            return result.map_err(|e| e.to_string());
-        }
-        // Continue draining after cancellation. Dropping Job alone can detach it.
-        std::thread::sleep(Duration::from_millis(5));
+// UI cancellation must still deliver the result so the session refreshes
+// any partial effects. Workspace shutdown instead drops the result.
+struct OperationCancel {
+    workspace: Cancellation,
+    requested: Arc<AtomicBool>,
+}
+
+impl crate::Cancel for OperationCancel {
+    fn is_cancelled(&self) -> bool {
+        self.workspace.is_cancelled() || self.requested.load(Ordering::Acquire)
     }
 }
 
@@ -362,7 +368,11 @@ fn begin(world: &mut World, session: &mut GitSession, operation: Operation) -> R
                 .map_err(|e| e.to_string())?;
         }
     }
-    session.dismiss();
+    // Leave the output section in place while starting: moving the list
+    // under the pointer would send the next click to a different file.
+    if !matches!(session.feedback, Some(Feedback::Output(_))) {
+        session.feedback = None;
+    }
     session.pending = Some(Pending::Saving {
         operation,
         sources,
@@ -380,6 +390,15 @@ fn submit(world: &mut World, session: &mut GitSession, request: Request) -> Resu
     }
     if !session.view.as_ref().is_some_and(|v| v.status.writable) {
         return Err("Open the repository root before changing Git state.".into());
+    }
+    // Never rebind a commit to the result of a queued stage or branch switch.
+    if matches!(
+        request,
+        Request::Operation(Operation::Commit { .. } | Operation::Continue)
+    ) {
+        return Err(
+            "Wait for Git to refresh and review the staged changes before committing.".into(),
+        );
     }
     let running = match &session.pending {
         Some(Pending::Saving { operation, .. } | Pending::Running { operation, .. }) => {
@@ -403,11 +422,9 @@ fn submit(world: &mut World, session: &mut GitSession, request: Request) -> Resu
             Some(Request::Operation(Operation::Unstage { paths: queued })),
             Request::Operation(Operation::Unstage { paths }),
         ) if !queued.is_empty() && !paths.is_empty() => {
-            for path in paths {
-                if !queued.contains(path) {
-                    queued.push(path.clone());
-                }
-            }
+            // The repository deduplicates paths against a fresh status. Don't
+            // scan the growing queue once for every file of a large folder.
+            queued.extend(paths.iter().cloned());
         }
         _ => session.queue.push_back(request),
     }
@@ -419,58 +436,6 @@ fn start(world: &mut World, session: &mut GitSession, request: Request) -> Resul
         Request::Operation(operation) => begin(world, session, operation),
         Request::Discard(path) => request_discard(world, session, path),
     }
-}
-
-/// The entries a commit takes, to tell whether they're still the ones shown.
-fn staged(status: &crate::Status) -> Vec<(String, char)> {
-    status
-        .entries
-        .iter()
-        .filter(|entry| staging(entry) != Staging::Unstaged)
-        .map(|entry| (entry.path.clone(), entry.index_status))
-        .collect()
-}
-
-/// Next steps for a failed operation, from what Git said.
-fn remedies(operation: &Operation, error: &str) -> Vec<(&'static str, Operation)> {
-    let has = |text: &str| error.contains(text);
-    let pull = matches!(
-        operation,
-        Operation::Pull | Operation::PullRebase | Operation::PullMerge
-    );
-    if pull && (has("divergent branches") || has("Not possible to fast-forward")) {
-        return vec![
-            ("Pull with rebase", Operation::PullRebase),
-            ("Pull with merge", Operation::PullMerge),
-        ];
-    }
-    if *operation == Operation::Push
-        && (has("[rejected]") || has("fetch first") || has("non-fast-forward"))
-    {
-        return vec![("Pull", Operation::Pull)];
-    }
-    // What can simply be asked again: nothing that names a diff it was read from.
-    let repeatable = matches!(
-        operation,
-        Operation::Stage { .. }
-            | Operation::Unstage { .. }
-            | Operation::Commit { .. }
-            | Operation::CreateBranch { .. }
-            | Operation::SwitchBranch { .. }
-            | Operation::Fetch
-            | Operation::Pull
-            | Operation::PullRebase
-            | Operation::PullMerge
-            | Operation::Push
-    );
-    if repeatable
-        && (has(".lock': File exists")
-            || has("Could not resolve host")
-            || has("Another Git operation is still running"))
-    {
-        return vec![("Retry", operation.clone())];
-    }
-    Vec::new()
 }
 
 fn request_discard(
@@ -485,15 +450,17 @@ fn request_discard(
     let task = world.resource_mut::<ManagedWork>().spawn_task(
         None,
         "Review Git discard",
-        move |cancel| match git_job(
-            root,
-            Operation::Diff {
+        move |cancel| match execute_with_cancel(
+            &root,
+            &Operation::Diff {
                 path,
                 side: DiffSide::Unstaged,
             },
             &cancel,
-            &AtomicBool::new(false),
-        )? {
+            None,
+        )
+        .map_err(|error| error.to_string())?
+        {
             Output::Diff(diff) => Ok(diff),
             _ => Err("Unexpected Git diff response".into()),
         },
@@ -597,39 +564,51 @@ fn poll_pending(world: &mut World, session: &mut GitSession) -> Result<(), Strin
                     }
                 }
             }
-            // A commit takes what's staged: check that it's still what was
-            // shown. Other changes in the folder (a build, a formatter, an
-            // agent at work) are no reason to stop.
-            let expected_commit = matches!(operation, Operation::Commit { .. })
-                .then(|| staged(&session.view.as_ref().unwrap().status));
+            let expected = matches!(operation, Operation::Commit { .. } | Operation::Continue)
+                .then(|| session.view.as_ref().unwrap().status.index_snapshot.clone());
             let requested = Arc::new(AtomicBool::new(false));
             let stop = requested.clone();
             let mut op = operation.clone();
-            let task = world.resource_mut::<ManagedWork>().spawn_task(None, "Git operation", move |cancel| {
-                    if let Some(expected) = expected_commit {
-                        let Output::Status(status) = git_job(root.clone(), Operation::Status, &cancel, &stop)? else { unreachable!() };
-                        if staged(&status) != expected { return Err("The staged changes are no longer the ones shown. Review them and commit again.".into()); }
-                    }
-                    if let Some(guard) = guard
-                        && let Operation::StageRange { path, snapshot, .. } = &mut op
-                    {
-                        let Output::Diff(fresh) = git_job(
-                            root.clone(),
-                            Operation::Diff {
-                                path: path.clone(),
-                                side: DiffSide::Unstaged,
-                            },
-                            &cancel,
-                            &stop,
-                        )?
-                        else {
-                            return Err("Git answered with something else".into());
-                        };
-                        guard.validate(&fresh)?;
-                        *snapshot = fresh.snapshot;
-                    }
-                    match git_job(root, op, &cancel, &stop)? { Output::Done { output } => Ok(output), _ => Err("Unexpected Git operation response".into()) }
-            })?;
+            let run = move |cancel: Cancellation| {
+                let stop = OperationCancel {
+                    workspace: cancel,
+                    requested: stop,
+                };
+                if let Some(guard) = guard
+                    && let Operation::StageRange { path, snapshot, .. } = &mut op
+                {
+                    let Output::Diff(fresh) = execute_with_cancel(
+                        &root,
+                        &Operation::Diff {
+                            path: path.clone(),
+                            side: DiffSide::Unstaged,
+                        },
+                        &stop,
+                        None,
+                    )?
+                    else {
+                        return Err(crate::Error::new(
+                            crate::ErrorKind::Failed,
+                            "Unexpected Git diff response",
+                        ));
+                    };
+                    guard
+                        .validate(&fresh)
+                        .map_err(|e| crate::Error::new(crate::ErrorKind::Stale, e))?;
+                    *snapshot = fresh.snapshot;
+                }
+                match execute_with_cancel(&root, &op, &stop, expected.as_deref())? {
+                    Output::Done { output } => Ok(output),
+                    _ => Err(crate::Error::new(
+                        crate::ErrorKind::Failed,
+                        "Unexpected Git operation response",
+                    )),
+                }
+            };
+            let task =
+                world
+                    .resource_mut::<ManagedWork>()
+                    .spawn_task(None, "Git operation", run)?;
             session.pending = Some(Pending::Running {
                 operation,
                 task,
@@ -654,12 +633,11 @@ fn poll_pending(world: &mut World, session: &mut GitSession) -> Result<(), Strin
                         {
                             session.branch_input.clear();
                         }
-                        session.output = output;
+                        session.feedback = (!output.is_empty()).then_some(Feedback::Output(output));
                     }
                     Err(error) => {
                         let remedies = remedies(&operation, &error);
-                        session.fail(error);
-                        session.remedies = remedies;
+                        session.report(Feedback::Failure { error, remedies });
                     }
                 }
                 session.invalidate();
@@ -765,8 +743,8 @@ fn update(world: &mut World) {
                     if epoch == session.epoch {
                         match result {
                             Ok(view) => {
-                                if session.scan_failed {
-                                    session.dismiss();
+                                if matches!(session.feedback, Some(Feedback::ScanFailed(_))) {
+                                    session.feedback = None;
                                 }
                                 session.view = Some(Arc::new(view));
                                 session.view_epoch = epoch;
@@ -775,8 +753,7 @@ fn update(world: &mut World) {
                                 }
                             }
                             Err(error) => {
-                                session.fail(error);
-                                session.scan_failed = true;
+                                session.report(Feedback::ScanFailed(error));
                                 session.epoch += 1;
                             }
                         }
@@ -816,18 +793,21 @@ fn update(world: &mut World) {
                 let task = world.resource_mut::<ManagedWork>().spawn_task(
                     None,
                     "Git status",
-                    move |cancel| match git_job(
-                        root,
-                        Operation::Status,
+                    move |cancel| match execute_with_cancel(
+                        &root,
+                        &Operation::Status,
                         &cancel,
-                        &AtomicBool::new(false),
+                        None,
                     )? {
                         Output::Status(status) => Ok(RepositoryView::prepare(
                             Arc::new(status),
                             options,
                             collapsed,
                         )),
-                        _ => Err("Unexpected Git status response".into()),
+                        _ => Err(crate::Error::new(
+                            crate::ErrorKind::Failed,
+                            "Unexpected Git status response",
+                        )),
                     },
                 );
                 match task {

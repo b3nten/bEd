@@ -1,15 +1,13 @@
 use crate::{
     ConflictChoice, Diff, DiffLine, DiffSide, Error, ErrorKind, Hunk, LineKind, Operation, Output,
     RepositoryOperation, Result, Status, StatusEntry,
-    process::{self, Run},
+    process::{self, Capture, Run},
 };
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Component, Path, PathBuf},
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -31,13 +29,13 @@ struct RepositoryLock(PathBuf);
 impl RepositoryLock {
     /// Waits for another operation on this repository to finish (another
     /// window, or a linked worktree), rather than failing at once.
-    fn acquire(key: PathBuf, canceled: &AtomicBool) -> Result<Self> {
+    fn acquire(key: PathBuf, canceled: &dyn crate::Cancel) -> Result<Self> {
         let deadline = Instant::now() + LOCK_WAIT;
         loop {
             if locks().lock().unwrap().insert(key.clone()) {
                 return Ok(Self(key));
             }
-            if canceled.load(Ordering::Acquire) {
+            if canceled.is_cancelled() {
                 return Err(Error::new(ErrorKind::Canceled, "Git operation canceled"));
             }
             if Instant::now() >= deadline {
@@ -57,18 +55,18 @@ impl Drop for RepositoryLock {
     }
 }
 
-struct Repository {
+struct Repository<'a> {
     root: PathBuf,
     workspace: PathBuf,
     /// This checkout's Git directory (a linked worktree has its own).
     git_dir: PathBuf,
     /// The repository's, shared by its linked worktrees.
     common_dir: PathBuf,
-    canceled: Arc<AtomicBool>,
+    canceled: &'a dyn crate::Cancel,
 }
 
-impl Repository {
-    fn open(root: &Path, canceled: Arc<AtomicBool>) -> Result<Option<Self>> {
+impl<'a> Repository<'a> {
+    fn open(root: &Path, canceled: &'a dyn crate::Cancel) -> Result<Option<Self>> {
         let workspace = fs::canonicalize(root)?;
         let run = process::git(
             &workspace,
@@ -80,7 +78,7 @@ impl Repository {
                 "--git-common-dir",
             ],
             None,
-            &canceled,
+            canceled,
         )?;
         if !run.status.success() {
             if String::from_utf8_lossy(&run.stderr).contains("not a git repository") {
@@ -107,22 +105,8 @@ impl Repository {
         }))
     }
 
-    /// Runs Git, again for a few seconds while another Git process holds a
-    /// lock file: Git stops before changing anything when it can't lock.
     fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Run> {
-        self.run_within(args, input, process::MAX_BYTES)
-    }
-
-    fn run_within(&self, args: &[&str], input: Option<&[u8]>, limit: usize) -> Result<Run> {
-        let mut tries = 0;
-        loop {
-            let run = process::git_within(&self.root, args, input, &self.canceled, limit)?;
-            if run.status.success() || tries == LOCK_RETRIES || !lock_held(&run.stderr) {
-                return Ok(run);
-            }
-            tries += 1;
-            thread::sleep(LOCK_RETRY);
-        }
+        process::git(&self.root, args, input, self.canceled)
     }
 
     fn checked(&self, args: &[&str], input: Option<&[u8]>) -> Result<Run> {
@@ -209,15 +193,6 @@ impl Repository {
         RepositoryOperation::None
     }
 
-    fn head(&self) -> Result<Option<String>> {
-        let run = self.run(&["rev-parse", "--verify", "HEAD"], None)?;
-        if run.status.success() {
-            Ok(Some(text_line(&run.stdout)?.to_owned()))
-        } else {
-            Ok(None)
-        }
-    }
-
     fn status(&self) -> Result<Status> {
         self.scan(true)
     }
@@ -244,6 +219,9 @@ impl Repository {
             operation: self.operation(),
             ..Status::default()
         };
+        // Porcelain v2 includes index modes and object IDs. Ignore worktree
+        // columns so a formatter running during a commit won't invalidate it.
+        let mut index: Vec<&[u8]> = Vec::new();
         let mut records = run
             .stdout
             .split(|byte| *byte == 0)
@@ -251,17 +229,34 @@ impl Repository {
         while let Some(record) = records.next() {
             // A filename that isn't UTF-8 can't be shown or named here: leave
             // it out (with a rename's old path) rather than fail the status.
-            let Ok(text) = std::str::from_utf8(record) else {
-                if record[0] == b'2' {
-                    records.next();
+            let old = if record[0] == b'2' {
+                Some(
+                    records
+                        .next()
+                        .ok_or_else(|| Error::new(ErrorKind::Failed, "Missing renamed Git path"))?,
+                )
+            } else {
+                None
+            };
+            let (Ok(text), Ok(old_path)) = (
+                std::str::from_utf8(record),
+                old.map(std::str::from_utf8).transpose(),
+            ) else {
+                if matches!(record[0], b'1' | b'2' | b'u' | b'?') {
+                    status.hidden += 1;
+                    if record[0] != b'?' && record.get(2) != Some(&b'.') {
+                        status.hidden_staged += 1;
+                    }
                 }
                 continue;
             };
             if let Some(head) = text.strip_prefix("# branch.oid ") {
+                index.push(record);
                 if head != "(initial)" {
                     status.head = Some(head.into());
                 }
             } else if let Some(branch) = text.strip_prefix("# branch.head ") {
+                index.push(record);
                 status.branch = if branch == "(detached)" {
                     "Detached HEAD".into()
                 } else {
@@ -290,38 +285,32 @@ impl Repository {
                     conflicted: false,
                 });
             } else if matches!(record[0], b'1' | b'2' | b'u') {
-                let fields = text
-                    .splitn(
-                        match record[0] {
-                            b'1' => 9,
-                            b'2' => 10,
-                            _ => 11,
-                        },
-                        ' ',
-                    )
-                    .collect::<Vec<_>>();
-                let path = *fields
-                    .last()
-                    .ok_or_else(|| Error::new(ErrorKind::Failed, "Malformed Git status"))?;
-                let xy = fields
-                    .get(1)
-                    .filter(|s| s.len() == 2)
-                    .ok_or_else(|| Error::new(ErrorKind::Failed, "Malformed Git status"))?
-                    .as_bytes();
-                let old_path = if record[0] == b'2' {
-                    let old = records
-                        .next()
-                        .ok_or_else(|| Error::new(ErrorKind::Failed, "Missing renamed Git path"))?;
-                    let Ok(old) = std::str::from_utf8(old) else {
-                        continue;
-                    };
-                    Some(old.into())
-                } else {
-                    None
+                let count = match record[0] {
+                    b'1' => 9,
+                    b'2' => 10,
+                    _ => 11,
                 };
+                let fields: Vec<_> = text.splitn(count, ' ').collect();
+                if fields.len() != count || fields[1].len() != 2 {
+                    return Err(Error::new(ErrorKind::Failed, "Malformed Git status"));
+                }
+                let path = fields[count - 1];
+                let xy = fields[1].as_bytes();
+                if record[0] == b'u' {
+                    index.push(record);
+                } else if xy[0] != b'.' {
+                    // XY sub mH mI mW hH hI [score] path
+                    index.extend([
+                        &xy[..1],
+                        fields[4].as_bytes(),
+                        fields[7].as_bytes(),
+                        path.as_bytes(),
+                        old.unwrap_or_default(),
+                    ]);
+                }
                 status.entries.push(StatusEntry {
                     path: path.into(),
-                    old_path,
+                    old_path: old_path.map(str::to_owned),
                     index_status: normalize_status(xy[0]),
                     worktree_status: normalize_status(xy[1]),
                     conflicted: record[0] == b'u',
@@ -352,195 +341,116 @@ impl Repository {
                 .map(str::to_owned)
                 .collect();
         }
+        let operation = [status.operation as u8];
+        index.push(&operation);
+        let merge_head;
+        if status.operation == RepositoryOperation::Merge {
+            merge_head = fs::read(self.git_dir.join("MERGE_HEAD"))?;
+            index.push(&merge_head);
+        }
+        status.index_snapshot = fingerprint(&index);
         status.snapshot = fingerprint(&[&run.stdout]);
         Ok(status)
     }
+}
 
-    fn blob(&self, object: &str) -> Result<Vec<u8>> {
-        let run = self.run(&["cat-file", "blob", object], None)?;
-        if run.status.success() {
-            Ok(run.stdout)
-        } else {
-            Ok(Vec::new())
-        }
-    }
+mod diff;
 
-    fn diff(&self, path: &str, side: DiffSide) -> Result<PreparedDiff> {
-        let absolute = self.path(path)?;
+impl Repository<'_> {
+    /// Resolve the selection against a fresh status, not the panel's (possibly
+    /// queued) rows. A staged deletion has no path left for `add` to match.
+    fn update_index(&self, paths: &[String], stage: bool) -> Result<Output> {
         let status = self.entries()?;
-        let entry = status.entries.iter().find(|entry| entry.path == path);
-        let old_path = entry.and_then(|entry| entry.old_path.clone());
-        if let Some(old_path) = old_path.as_deref() {
-            self.path(old_path)?;
-        }
-        let conflicted = entry.is_some_and(|entry| entry.conflicted);
-        let old_object = match side {
-            DiffSide::Staged => format!("HEAD:{}", old_path.as_deref().unwrap_or(path)),
-            DiffSide::Unstaged if conflicted => format!(":2:{path}"),
-            DiffSide::Unstaged => format!(":{path}"),
-        };
-        let index_entries = self
-            .checked(&["ls-files", "--stage", "-z", "--", path], None)?
-            .stdout;
-        let index_mode = index_entries.get(..6);
-        let head_entries = self
-            .run(
-                &[
-                    "ls-tree",
-                    "-z",
-                    "HEAD",
-                    "--",
-                    old_path.as_deref().unwrap_or(path),
-                ],
-                None,
-            )?
-            .stdout;
-        let head_mode = head_entries.get(..6);
-        let metadata = fs::symlink_metadata(&absolute).ok();
-        let symlink = metadata
-            .as_ref()
-            .is_some_and(|m| m.file_type().is_symlink())
-            || index_mode == Some(b"120000")
-            || head_mode == Some(b"120000");
-        let gitlink = index_mode == Some(b"160000") || head_mode == Some(b"160000");
-        let old_bytes = if gitlink {
-            self.object_reference(&old_object)?
-        } else {
-            self.blob(&old_object)?
-        };
-        let new_bytes = if gitlink {
-            match side {
-                DiffSide::Staged => self.object_reference(&format!(":{path}"))?,
-                DiffSide::Unstaged => {
-                    if metadata.as_ref().is_some_and(|m| m.is_dir())
-                        && absolute.join(".git").exists()
-                        && fs::canonicalize(&absolute)?.starts_with(&self.workspace)
-                    {
-                        let run = process::git(
-                            &absolute,
-                            &["rev-parse", "--verify", "HEAD"],
-                            None,
-                            &self.canceled,
-                        )?;
-                        if run.status.success() {
-                            format!("Subproject commit {}\n", text_line(&run.stdout)?).into_bytes()
-                        } else {
-                            Vec::new()
-                        }
-                    } else {
-                        self.object_reference(&format!(":{path}"))?
-                    }
+        let selected: BTreeSet<_> = paths.iter().map(String::as_str).collect();
+        let mut targets = selected.clone();
+        if stage {
+            // Remove index-only paths first. Git can ALSO report an untracked
+            // file at the same path; the worktree pass below adds it back.
+            for entry in &status.entries {
+                if entry.worktree_status == ' ' {
+                    targets.remove(entry.path.as_str());
+                }
+                if entry.index_status == 'R'
+                    && let Some(old) = entry.old_path.as_deref()
+                {
+                    targets.remove(old);
                 }
             }
-        } else {
-            match side {
-                DiffSide::Staged => self.blob(&format!(":{path}"))?,
-                DiffSide::Unstaged => read_entry(&absolute)?,
+        }
+        for entry in &status.entries {
+            let path = entry.path.as_str();
+            if !selected.is_empty() && !selected.contains(path) {
+                continue;
             }
-        };
-        let untracked = entry.is_some_and(|entry| entry.index_status == '?');
-        let mut args = vec![
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--full-index",
-            "--binary",
-            "--unified=0",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--output-indicator-new=+",
-            "--output-indicator-old=-",
-            "--output-indicator-context= ",
-        ];
-        if side == DiffSide::Staged {
-            args.push("--cached");
-        }
-        if untracked && side == DiffSide::Unstaged {
-            args.extend(["--no-index", "--", "/dev/null", path]);
-        } else {
-            args.extend(["--", path]);
-            if let Some(old) = old_path.as_deref() {
-                args.push(old);
+            if stage {
+                if entry.worktree_status == ' ' || (entry.conflicted && selected.is_empty()) {
+                    continue;
+                }
+                if entry.conflicted && has_conflict_markers(&read_entry(&self.path(path)?)?) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        format!(
+                            "{path} still has conflict markers. Resolve them before staging it"
+                        ),
+                    ));
+                }
+            } else {
+                if entry.index_status == '?' {
+                    continue;
+                }
+                // Reset both sides of a rename, never the source of a copy.
+                if entry.index_status == 'R'
+                    && let Some(old) = entry.old_path.as_deref()
+                {
+                    targets.insert(old);
+                }
             }
+            targets.insert(path);
         }
-        let run = self.run_within(&args, None, process::MAX_PATCH_BYTES)?;
-        if !run.status.success() && !(untracked && run.status.code() == Some(1)) {
-            return run.checked().map(|_| unreachable!());
+        if targets.is_empty() {
+            return Ok(Output::Done {
+                output: String::new(),
+            });
         }
-        let patch = run.stdout;
-        let (hunks, patches, header) = parse_patch(&patch)?;
-        // `binary` is the presentation's non-text summary flag, including
-        // symlinks and gitlinks: a text editor must never follow their targets.
-        let binary = symlink
-            || gitlink
-            || old_bytes.contains(&0)
-            || new_bytes.contains(&0)
-            || patch.windows(16).any(|w| w == b"GIT binary patch");
-        let regular = fs::symlink_metadata(&absolute)
-            .map(|m| m.is_file())
-            .unwrap_or(false);
-        let can_apply_hunks = regular
-            && !binary
-            && !conflicted
-            && !untracked
-            && old_path.is_none()
-            && !patch.starts_with(b"diff --cc")
-            && !patch.windows(14).any(|w| w == b"new file mode ")
-            && !patch.windows(18).any(|w| w == b"deleted file mode ")
-            && !patch.windows(9).any(|w| w == b"old mode ");
-        let snapshot = fingerprint(&[path.as_bytes(), &patch, &old_bytes, &new_bytes]);
-        Ok(PreparedDiff {
-            diff: Diff {
-                path: path.into(),
-                old_path,
-                side,
-                snapshot,
-                old_bytes,
-                new_bytes,
-                hunks,
-                binary,
-                can_apply_hunks,
-            },
-            patches,
-            header,
-        })
-    }
-
-    fn object_reference(&self, object: &str) -> Result<Vec<u8>> {
-        let run = self.run(&["rev-parse", "--verify", object], None)?;
-        if run.status.success() {
-            Ok(format!("Subproject commit {}\n", text_line(&run.stdout)?).into_bytes())
-        } else {
-            Ok(Vec::new())
-        }
-    }
-
-    fn paths(&self, status: &Status, paths: &[String]) -> Result<Vec<String>> {
-        let mut result = Vec::new();
-        for path in paths {
+        // A single index update even for selections larger than ARG_MAX.
+        let mut input = Vec::new();
+        for path in targets {
             self.path(path)?;
-            result.push(path.clone());
-            if let Some(old) = status
-                .entries
-                .iter()
-                .find(|entry| &entry.path == path)
-                .and_then(|entry| entry.old_path.as_ref())
-            {
-                self.path(old)?;
-                result.push(old.clone());
-            }
+            input.extend_from_slice(path.as_bytes());
+            input.push(0);
         }
-        if result.is_empty() {
-            result.push(".".into());
-        }
-        Ok(result)
+        // With no revision, reset uses HEAD or the empty tree before the first commit.
+        let [command, flag] = if stage {
+            ["add", "-A"]
+        } else {
+            ["reset", "-q"]
+        };
+        self.done(
+            &[
+                command,
+                flag,
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            Some(&input),
+        )
     }
 
     fn done(&self, args: &[&str], input: Option<&[u8]>) -> Result<Output> {
-        Ok(Output::Done {
-            output: self.checked(args, input)?.log(),
-        })
+        // Retry only index operations that failed to acquire the index lock.
+        // Never replay a commit or push because a hook printed a lock error.
+        let retry = matches!(args[0], "add" | "reset" | "apply");
+        let mut tries = 0;
+        loop {
+            let run = process::git_within(&self.root, args, input, self.canceled, Capture::Log)?;
+            if run.status.success() || !retry || tries == LOCK_RETRIES || !lock_held(&run.stderr) {
+                return Ok(Output::Done {
+                    output: run.checked()?.log(),
+                });
+            }
+            tries += 1;
+            thread::sleep(LOCK_RETRY);
+        }
     }
 
     fn apply_hunk(
@@ -567,17 +477,7 @@ impl Repository {
             .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Unknown Git hunk"))?;
         let mut patch = prepared.header;
         patch.extend_from_slice(hunk);
-        let mut args = vec!["apply", "--unidiff-zero", "--whitespace=nowarn"];
-        if !discard {
-            args.push("--cached");
-        }
-        if discard || side == DiffSide::Staged {
-            args.push("--reverse");
-        }
-        let mut check = args.clone();
-        check.push("--check");
-        self.checked(&check, Some(&patch))?;
-        self.done(&args, Some(&patch))
+        self.apply_patch(&patch, side, discard)
     }
 
     fn apply_range(
@@ -654,6 +554,10 @@ impl Repository {
         for line in &new_lines[new_range.clone()] {
             append_patch_line(&mut patch, b'+', line);
         }
+        self.apply_patch(&patch, side, discard)
+    }
+
+    fn apply_patch(&self, patch: &[u8], side: DiffSide, discard: bool) -> Result<Output> {
         let mut args = vec!["apply", "--unidiff-zero", "--whitespace=nowarn"];
         if !discard {
             args.push("--cached");
@@ -663,8 +567,8 @@ impl Repository {
         }
         let mut check = args.clone();
         check.push("--check");
-        self.checked(&check, Some(&patch))?;
-        self.done(&args, Some(&patch))
+        self.checked(&check, Some(patch))?;
+        self.done(&args, Some(patch))
     }
 }
 
@@ -738,7 +642,8 @@ fn canonical_new_bytes(prepared: &PreparedDiff) -> Result<Vec<u8>> {
 }
 
 fn lock_held(stderr: &[u8]) -> bool {
-    stderr.windows(19).any(|w| w == b".lock': File exists")
+    stderr.starts_with(b"fatal: Unable to create '")
+        && String::from_utf8_lossy(stderr).contains("/index.lock': File exists")
 }
 
 /// Whether a file being resolved still holds a conflict: a line opening one
@@ -746,55 +651,6 @@ fn lock_held(stderr: &[u8]) -> bool {
 fn has_conflict_markers(bytes: &[u8]) -> bool {
     let line = |prefix: &[u8]| bytes.split(|b| *b == b'\n').any(|l| l.starts_with(prefix));
     !bytes.contains(&0) && line(b"<<<<<<<") && line(b">>>>>>>")
-}
-
-/// A failed command's headline: what happened and what to do, for the
-/// failures people meet. Git's own words stay in `output`.
-fn explain(mut error: Error) -> Error {
-    if error.kind != ErrorKind::Failed || error.output.is_empty() {
-        return error;
-    }
-    let has = |text: &str| error.output.contains(text);
-    let message = if has(".lock': File exists") {
-        "Another Git process is using this repository. Retry when it finishes"
-    } else if has("divergent branches") || has("Not possible to fast-forward") {
-        "Your branch and its upstream have both moved. Choose how to combine them"
-    } else if has("[rejected]") || has("fetch first") || has("non-fast-forward") {
-        "The remote has commits this branch doesn't. Pull, then push again"
-    } else if has("terminal prompts disabled")
-        || has("Authentication failed")
-        || has("could not read Username")
-        || has("could not read Password")
-        || has("Permission denied (")
-        || has("Host key verification failed")
-    {
-        "Git couldn't sign in to the remote. Run the command once in a terminal to sign in"
-    } else if has("Could not resolve host") || has("Could not resolve hostname") {
-        "The remote couldn't be reached. Check the network connection"
-    } else if has("There is no tracking information") || has("no upstream") {
-        "This branch has no upstream yet. Push to publish it"
-    } else if has("No configured push destination")
-        || has("No remote repository specified")
-        || has("does not appear to be a git repository")
-    {
-        "This repository has no remote to use"
-    } else if has("would be overwritten") {
-        "Your local changes would be overwritten. Commit or discard them first"
-    } else if has("Automatic merge failed") || has("CONFLICT (") || has("could not apply") {
-        "Git stopped on conflicts. Resolve them, stage the files, then continue"
-    } else if has("Please tell me who you are") || has("empty ident name") {
-        "Git doesn't know who you are. Set user.name and user.email"
-    } else if has("nothing to commit") || has("nothing added to commit") {
-        "There is nothing staged to commit"
-    } else if has("gpg failed to sign") || has("failed to write commit object") {
-        "The commit couldn't be signed"
-    } else if has("hook") && has("rejected") {
-        "A Git hook rejected this"
-    } else {
-        return error;
-    };
-    error.message = message.into();
-    error
 }
 
 fn normalize_status(byte: u8) -> char {
@@ -960,25 +816,34 @@ fn parse_patch(patch: &[u8]) -> Result<ParsedPatch> {
 
 pub fn repository_key(root: &Path) -> Result<PathBuf> {
     let canceled = Arc::new(AtomicBool::new(false));
-    let repo = Repository::open(root, canceled)?
+    let repo = Repository::open(root, &canceled)?
         .ok_or_else(|| Error::new(ErrorKind::NotRepository, "Folder is not a Git repository"))?;
     repo.key()
 }
 
 pub fn execute(root: &Path, operation: &Operation) -> Result<Output> {
-    execute_with_cancel(root, operation, Arc::new(AtomicBool::new(false)))
+    execute_with_cancel(root, operation, &Arc::new(AtomicBool::new(false)), None)
 }
 
-pub(crate) fn execute_with_cancel(
+/// Synchronous runner for callers that already own a worker. For Commit and
+/// Continue, pass the last reviewed `Status::index_snapshot` to reject changes
+/// to HEAD or the staged content. Other operations ignore `expected_index`.
+pub fn execute_with_cancel(
     root: &Path,
     operation: &Operation,
-    canceled: Arc<AtomicBool>,
+    canceled: &dyn crate::Cancel,
+    expected_index: Option<&str>,
 ) -> Result<Output> {
-    run(root, operation, canceled).map_err(explain)
+    run(root, operation, canceled, expected_index).map_err(crate::failure::explain)
 }
 
-fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<Output> {
-    let Some(repo) = Repository::open(root, canceled.clone())? else {
+fn run(
+    root: &Path,
+    operation: &Operation,
+    canceled: &dyn crate::Cancel,
+    expected_index: Option<&str>,
+) -> Result<Output> {
+    let Some(repo) = Repository::open(root, canceled)? else {
         return if matches!(operation, Operation::Status) {
             Ok(Output::Status(Status::default()))
         } else {
@@ -988,65 +853,43 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
             ))
         };
     };
-    if canceled.load(Ordering::Acquire) {
+    if canceled.is_cancelled() {
         return Err(Error::new(ErrorKind::Canceled, "Git operation canceled"));
     }
     let _lock = if operation.is_mutating() {
         repo.writable()?;
-        Some(RepositoryLock::acquire(repo.key()?, &canceled)?)
+        Some(RepositoryLock::acquire(repo.key()?, canceled)?)
     } else {
         None
     };
+    // Check after acquiring our repository lock. Git still owns its own
+    // locks; don't hold the index open across a commit or hook.
+    if matches!(operation, Operation::Commit { .. } | Operation::Continue) {
+        let current = repo.entries()?;
+        if current.hidden_staged != 0 {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Some staged paths aren't valid UTF-8 and can't be reviewed here. Review and commit or unstage them in a terminal.",
+            ));
+        }
+        if current.entries.iter().any(|entry| entry.conflicted) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Resolve and stage all conflicts before committing",
+            ));
+        }
+        if expected_index.is_some_and(|expected| expected != current.index_snapshot) {
+            return Err(Error::new(
+                ErrorKind::Stale,
+                "HEAD or the index changed. Review the staged changes before committing again.",
+            ));
+        }
+    }
     match operation {
         Operation::Status => Ok(Output::Status(repo.status()?)),
         Operation::Diff { path, side } => Ok(Output::Diff(repo.diff(path, *side)?.diff)),
-        Operation::Stage { paths } | Operation::Unstage { paths } => {
-            let stage = matches!(operation, Operation::Stage { .. });
-            let status = repo.entries()?;
-            let mut paths = paths.clone();
-            if stage {
-                // Staging everything leaves conflicts alone: each resolution
-                // is staged by name.
-                if paths.is_empty() && status.entries.iter().any(|entry| entry.conflicted) {
-                    paths = status
-                        .entries
-                        .iter()
-                        .filter(|entry| !entry.conflicted)
-                        .map(|entry| entry.path.clone())
-                        .collect();
-                    if paths.is_empty() {
-                        return Ok(Output::Done {
-                            output: String::new(),
-                        });
-                    }
-                }
-                for path in &paths {
-                    if status
-                        .entries
-                        .iter()
-                        .any(|entry| entry.path == *path && entry.conflicted)
-                        && has_conflict_markers(&read_entry(&repo.path(path)?)?)
-                    {
-                        return Err(Error::new(
-                            ErrorKind::InvalidInput,
-                            format!(
-                                "{path} still has conflict markers. Resolve them before staging it"
-                            ),
-                        ));
-                    }
-                }
-            }
-            let paths = repo.paths(&status, &paths)?;
-            let mut args = if stage {
-                vec!["add", "-A", "--"]
-            } else if repo.head()?.is_some() {
-                vec!["reset", "-q", "HEAD", "--"]
-            } else {
-                vec!["rm", "--cached", "--force", "--ignore-unmatch", "-r", "--"]
-            };
-            args.extend(paths.iter().map(String::as_str));
-            repo.done(&args, None)
-        }
+        Operation::Stage { paths } => repo.update_index(paths, true),
+        Operation::Unstage { paths } => repo.update_index(paths, false),
         Operation::StageHunk {
             path,
             snapshot,
@@ -1138,12 +981,6 @@ fn run(root: &Path, operation: &Operation, canceled: Arc<AtomicBool>) -> Result<
                 return Err(Error::new(
                     ErrorKind::InvalidInput,
                     "Enter a commit message",
-                ));
-            }
-            if repo.entries()?.entries.iter().any(|entry| entry.conflicted) {
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "Resolve and stage all conflicts before committing",
                 ));
             }
             if keep {

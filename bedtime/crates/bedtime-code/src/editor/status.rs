@@ -1,74 +1,17 @@
-//! The editor in the status bar (`add_panel_status::<EditorPanel>`): where
-//! the caret is, or how much is selected, and the text's language.
-use super::{EditorPanel, TextSelection};
-use bedtime_document::TextBuffer;
-use bedtime_workbench::{BedtimeWorldExt, DocumentReference, status::PanelStatus};
+//! The editor in the status bar (`add_panel_status::<EditorPanel>`): the
+//! text's language.
+use super::EditorPanel;
+use bedtime_ui::BuiltinIcon;
+use bedtime_workbench::status::PanelStatus;
 use bevy::prelude::*;
-
-/// Selections longer than this (in bytes) are counted in lines, not
-/// characters: the count is redone each frame the bar draws.
-const COUNT_CHARACTERS_UP_TO: usize = 1 << 20;
 
 /// The status bar item for an editor panel.
 pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
     let Some(editor) = world.get::<EditorPanel>(panel) else {
         return;
     };
-    let Some(document) = world.get::<DocumentReference>(panel).map(|r| r.document()) else {
-        return;
-    };
-    let workbench = world.bedtime();
-    let Some(text) = workbench
-        .cast_document::<TextBuffer>(document)
-        .and_then(|handle| workbench.read_document(handle))
-        .ok()
-    else {
-        return;
-    };
-    status.weak(position(
-        text,
-        editor.view.selection(),
-        editor.view.caret_count(),
-    ));
-    status.weak(language_label(editor.view.language));
-}
-
-/// "Ln 12, Col 4", with what's selected after it, or how many carets.
-fn position(text: &TextBuffer, selection: TextSelection, carets: usize) -> String {
-    // The selection may be a frame behind an edit: keep it inside the text.
-    let head = text.clamp_boundary(selection.head().min(text.len()));
-    let line = text.line_of(head) + 1;
-    let column = text.column(head) + 1;
-    let mut position = format!("Ln {line}, Col {column}");
-    if carets > 1 {
-        position.push_str(&format!(" ({carets} carets)"));
-        return position;
-    }
-    let range = selection.range();
-    let range = text.clamp_boundary(range.start.min(text.len()))
-        ..text.clamp_boundary(range.end.min(text.len()));
-    if range.is_empty() {
-        return position;
-    }
-    let selected = if text.is_ascii() {
-        plural(range.len(), "character")
-    } else if range.len() <= COUNT_CHARACTERS_UP_TO {
-        plural(text.range_text(range).chars().count(), "character")
-    } else {
-        plural(
-            text.line_of(range.end) - text.line_of(range.start) + 1,
-            "line",
-        )
-    };
-    position.push_str(&format!(" ({selected} selected)"));
-    position
-}
-
-fn plural(n: usize, what: &str) -> String {
-    match n {
-        1 => format!("1 {what}"),
-        n => format!("{n} {what}s"),
-    }
+    let item = status.item(BuiltinIcon::Code);
+    item.text(language_label(editor.view.language));
 }
 
 /// How a language id (`bedtime_syntax::LANGUAGES`) reads; no language is
@@ -115,37 +58,6 @@ fn language_label(language: Option<&str>) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn at(text: &TextBuffer, anchor: usize, head: usize) -> TextSelection {
-        TextSelection::new(text, anchor, head).unwrap()
-    }
-
-    #[test]
-    fn the_position_is_one_based_with_what_is_selected() {
-        let text = TextBuffer::from("fn main() {\n    let é = 1;\n}\n");
-        assert_eq!(position(&text, at(&text, 0, 0), 1), "Ln 1, Col 1");
-        assert_eq!(position(&text, at(&text, 16, 16), 1), "Ln 2, Col 5");
-        assert_eq!(
-            position(&text, at(&text, 12, 22), 1),
-            "Ln 2, Col 10 (9 characters selected)",
-            "é is one character, two bytes"
-        );
-        assert_eq!(
-            position(&text, at(&text, 3, 2), 1),
-            "Ln 1, Col 3 (1 character selected)"
-        );
-        assert_eq!(
-            position(&text, at(&text, 0, 0), 3),
-            "Ln 1, Col 1 (3 carets)"
-        );
-    }
-
-    #[test]
-    fn a_stale_selection_past_the_end_is_kept_inside_the_text() {
-        let text = TextBuffer::from("ab");
-        let stale = at(&TextBuffer::from("abcdef"), 6, 6);
-        assert_eq!(position(&text, stale, 1), "Ln 1, Col 3");
-    }
 
     #[test]
     fn languages_read_as_names() {

@@ -18,11 +18,11 @@ with Bed() as bed:
     bed.screenshot("settings")
 
     # Each label is centred on its control.
-    for label, control in [("Theme", "Everforest Dark Medium"), ("Font", "Bedfont"), ("Font size", "15.5 pt")]:
+    for label, control in [("Theme", "Everforest Dark Medium"), ("Font", "Default"), ("Font size", "15.5 pt")]:
         offset = centre(bed.find(label)) - centre(bed.find(control))
         assert abs(offset) < 1, f"{label} is {offset:.1f}pt off its control"
 
-    bed.click("Bedfont")
+    bed.click("Default")
     bed.click("Menlo")
     bed.wait(5)
     assert bed.exists("Menlo"), "Menlo wasn't chosen"
@@ -34,7 +34,7 @@ with Bed() as bed:
     font = centre(bed.find("Font"))
     on_font_row = lambda: [w for w in bed.find_all("Reset") if abs(centre(w) - font) < 8]
     bed.click(on_font_row()[0])
-    assert bed.exists("Bedfont") and not on_font_row(), "reset didn't clear the font"
+    assert bed.exists("Default") and not on_font_row(), "reset didn't clear the font"
 
     # Toggles can be switched on: one that's off (some default to on).
     off = [w for w in bed.find_all(role="CheckBox") if w["toggled"] == "False"]

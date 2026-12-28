@@ -436,13 +436,30 @@ impl<'services> UiFrame<'services> {
     }
 
     pub fn icon_at(&self, icon: impl Into<IconSource>, min: [f32; 2], side: f32) {
+        let half = side * 0.5;
+        self.paint_icon(
+            icon,
+            egui::pos2(min[0] + half, min[1] + half),
+            side,
+            theme::color(self.theme.palette.text),
+        );
+    }
+
+    /// Paint a tinted icon centred at `center`, `side` points square.
+    pub fn paint_icon(
+        &self,
+        icon: impl Into<IconSource>,
+        center: egui::Pos2,
+        side: f32,
+        tint: egui::Color32,
+    ) {
         let pixels = (side * self.ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
         if let Some(texture) = self.icons.lock().unwrap().texture(&icon.into(), pixels) {
             self.ui.painter().image(
                 texture,
-                egui::Rect::from_min_size(min.into(), egui::vec2(side, side)),
+                egui::Rect::from_center_size(center, egui::Vec2::splat(side)),
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                theme::color(self.theme.palette.text),
+                tint,
             );
         }
     }

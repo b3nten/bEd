@@ -193,14 +193,17 @@ differ from their resolved terminal colors. Explicit xterm-256/truecolor output
 and shell OSC palette/default/cursor overrides remain intact. OSC resets return
 to the current host theme, not the startup theme.
 
-UI supplies Bedfont (Nordwand Mono) regular and real bold with matching cell metrics and egui
-Unicode fallbacks. Faint takes precedence over bold weight and bold-to-bright
-color. Italics use egui's synthetic shear. Grid origins, cells and glyph placement
-align to physical pixels at the current display scale; wide/combining clusters
-remain in their fixed spans. Cursor/text blink and selection-color changes repaint
-without rebuilding unchanged text layouts. Hosts replacing egui's font definitions
-must retain UI's `fonts::monospace_bold` family with a matching bold face; start
-from `bedtime_ui::fonts::definitions()` to preserve the bundled defaults.
+UI supplies Default (Space Mono) with four native faces (regular, bold,
+italic and bold-italic), matching cell metrics and egui Unicode fallbacks. Faint
+takes precedence over bold weight and bold-to-bright color. Italics use the
+native italic faces rather than egui's synthetic shear. Grid origins, cells and
+glyph placement align to physical pixels at the current display scale;
+wide/combining clusters remain in their fixed spans. Cursor/text blink and
+selection-color changes repaint without rebuilding unchanged text layouts. Hosts
+replacing egui's font definitions must retain UI's styled monospace families
+(`fonts::monospace_bold`, `fonts::monospace_italic` and
+`fonts::monospace_bold_italic`) with matching faces; start from
+`bedtime_ui::fonts::definitions()` to preserve the bundled defaults.
 
 ## Input
 

@@ -585,9 +585,7 @@ mod tests {
             name: name.to_owned(),
             arguments,
             result,
-            expanded: false,
             reviewing: false,
-            view: None,
         })
     }
 
@@ -618,7 +616,6 @@ mod tests {
     fn reasoning(text: &str, done: bool) -> Entry {
         Entry::Reasoning(ReasoningRow {
             text: text.to_owned(),
-            expanded: false,
             done,
         })
     }
@@ -633,7 +630,6 @@ mod tests {
     fn assistant() -> Entry {
         Entry::Assistant {
             text: "hello".into(),
-            view: None,
         }
     }
 
@@ -971,7 +967,6 @@ mod tests {
                 automatic: false,
                 instructions: None,
                 outcome: None,
-                expanded: false,
             }),
             Entry::Status(StatusRow {
                 id: StatusId(1),

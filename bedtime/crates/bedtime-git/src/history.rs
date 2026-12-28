@@ -3,8 +3,8 @@
 //! lock. Call from a worker; `canceled` stops the Git process.
 use crate::{Error, ErrorKind, Result, process};
 use std::{
-    path::Path,
-    sync::{Arc, atomic::AtomicBool},
+    fs,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,19 +72,115 @@ pub struct Detail {
 
 const FIELD: char = '\x1f';
 
-/// Up to `limit` commits reachable from HEAD, newest first, after the first
-/// `skip`. A repository without commits has none.
-pub fn log(
-    root: &Path,
-    skip: usize,
-    limit: usize,
-    canceled: &Arc<AtomicBool>,
-) -> Result<Vec<Commit>> {
-    let skip = format!("--skip={skip}");
-    let limit = format!("--max-count={limit}");
-    let run = process::git(
-        root,
-        &[
+/// Where the workspace folder sits inside its repository. History reads are
+/// limited to files inside it; paths stay repository-relative, as Git reports
+/// them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scope {
+    workspace: PathBuf,
+    repository: PathBuf,
+    /// Repository-relative directory with a trailing `/`, empty at the root.
+    prefix: String,
+}
+
+impl Scope {
+    /// The scope of `workspace` inside `repository_root`, which must be the
+    /// repository's top-level as Git reports it. `None` when `workspace` is
+    /// not inside it.
+    pub(crate) fn within(repository_root: &Path, workspace: &Path) -> Option<Self> {
+        let repository = fs::canonicalize(repository_root).ok()?;
+        let workspace = fs::canonicalize(workspace).ok()?;
+        let relative = workspace.strip_prefix(&repository).ok()?.to_str()?;
+        let prefix = if relative.is_empty() {
+            String::new()
+        } else {
+            format!("{relative}/")
+        };
+        Some(Self {
+            workspace,
+            repository,
+            prefix,
+        })
+    }
+
+    /// Resolve from the workspace itself, not from a restored panel's root.
+    pub fn resolve(workspace: &Path, canceled: &dyn crate::Cancel) -> Result<Self> {
+        let run = process::git(workspace, &["rev-parse", "--show-toplevel"], None, canceled)?;
+        if !run.status.success()
+            && String::from_utf8_lossy(&run.stderr).contains("not a git repository")
+        {
+            return Err(Error::new(
+                ErrorKind::NotRepository,
+                "Folder is not a Git repository",
+            ));
+        }
+        let run = run.checked()?;
+        let root = std::str::from_utf8(run.stdout.strip_suffix(b"\n").unwrap_or(&run.stdout))
+            .map_err(|_| {
+                Error::new(
+                    ErrorKind::InvalidInput,
+                    "Git repository path is not valid UTF-8",
+                )
+            })?;
+        Self::within(Path::new(root), workspace).ok_or_else(|| {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "Workspace is outside the repository",
+            )
+        })
+    }
+
+    pub fn repository(&self) -> &Path {
+        &self.repository
+    }
+
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+    pub fn is_repository_root(&self) -> bool {
+        self.prefix.is_empty()
+    }
+
+    /// Whether `path` (repository-relative) names a file inside the workspace.
+    pub fn contains(&self, path: &str) -> bool {
+        valid_path(path) && (self.prefix.is_empty() || path.starts_with(&self.prefix))
+    }
+
+    fn check_path(&self, path: &str) -> Result<()> {
+        if !valid_path(path) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Git paths must be literal repository-relative filenames",
+            ));
+        }
+        if !self.prefix.is_empty() && !path.starts_with(&self.prefix) {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "Git path is outside the workspace",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether `repository_root` is the repository top-level this scope was
+    /// resolved for.
+    pub fn matches_repository(&self, repository_root: &Path) -> bool {
+        repository_root == self.repository
+            || fs::canonicalize(repository_root).is_ok_and(|root| root == self.repository)
+    }
+
+    /// Up to `limit` commits reachable from HEAD, newest first, after the
+    /// first `skip`, limited to changes inside this workspace. A repository
+    /// without commits has none.
+    pub fn log(
+        &self,
+        skip: usize,
+        limit: usize,
+        canceled: &dyn crate::Cancel,
+    ) -> Result<Vec<Commit>> {
+        let skip = format!("--skip={skip}");
+        let limit = format!("--max-count={limit}");
+        let mut args = vec![
             "log",
             "-z",
             "--no-show-signature",
@@ -95,25 +191,125 @@ pub fn log(
             &limit,
             "HEAD",
             "--",
-        ],
-        None,
-        canceled,
-    )?;
-    if !run.status.success() {
-        let stderr = String::from_utf8_lossy(&run.stderr);
-        if stderr.contains("not a git repository") {
-            return Err(Error::new(
-                ErrorKind::NotRepository,
-                "Folder is not a Git repository",
-            ));
+        ];
+        if !self.prefix.is_empty() {
+            // Pathspecs are relative to the working directory, so `.` is the
+            // workspace folder itself: history stops at the workspace boundary.
+            args.push(".");
         }
-        // No commits yet: HEAD names a branch that doesn't exist.
-        if stderr.contains("unknown revision") || stderr.contains("bad revision") {
-            return Ok(Vec::new());
+        let run = process::git(&self.workspace, &args, None, canceled)?;
+        if !run.status.success() {
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            if stderr.contains("not a git repository") {
+                return Err(Error::new(
+                    ErrorKind::NotRepository,
+                    "Folder is not a Git repository",
+                ));
+            }
+            // No commits yet: HEAD names a branch that doesn't exist.
+            if stderr.contains("unknown revision") || stderr.contains("bad revision") {
+                return Ok(Vec::new());
+            }
+            return run.checked().map(|_| Vec::new());
         }
-        return run.checked().map(|_| Vec::new());
+        Ok(parse_log(&String::from_utf8_lossy(&run.stdout)))
     }
-    Ok(parse_log(&String::from_utf8_lossy(&run.stdout)))
+
+    /// A commit's message body and the files it changed inside this workspace,
+    /// compared with `parent` (its first; `None` for a commit without one).
+    pub fn detail(
+        &self,
+        commit: &str,
+        parent: Option<&str>,
+        canceled: &dyn crate::Cancel,
+    ) -> Result<Detail> {
+        detail_in(self, commit, parent, canceled)
+    }
+
+    /// A file's bytes as `commit` has it, when `path` is inside this workspace.
+    pub fn file_at(
+        &self,
+        commit: &str,
+        path: &str,
+        canceled: &dyn crate::Cancel,
+    ) -> Result<Vec<u8>> {
+        self.check_path(path)?;
+        let object = format!("{}:{path}", object(commit)?);
+        Ok(process::git(
+            &self.repository,
+            &["cat-file", "blob", &object],
+            None,
+            canceled,
+        )?
+        .checked()?
+        .stdout)
+    }
+
+    /// Drop changes outside the workspace and make renames crossing the
+    /// boundary safe to show: an entry moved in is an addition here, and one
+    /// moved out is a deletion here. Git's pathspec usually does this already;
+    /// this keeps the result bounded even if it does not.
+    fn filter_changes(&self, files: Vec<FileChange>) -> Vec<FileChange> {
+        files
+            .into_iter()
+            .filter_map(|mut file| {
+                let path_inside = self.contains(&file.path);
+                let old = file.old_path.take();
+                let old_inside = old.as_deref().is_some_and(|old| self.contains(old));
+                match old {
+                    Some(old) if old_inside => {
+                        if path_inside {
+                            file.old_path = Some(old);
+                            Some(file)
+                        } else if file.status == 'R' {
+                            // Moved out of the workspace: show the workspace side
+                            // as deleted, without the outside path.
+                            file.path = old;
+                            file.status = 'D';
+                            Some(file)
+                        } else {
+                            // Copied out: nothing inside the workspace changed.
+                            None
+                        }
+                    }
+                    Some(_) => {
+                        // The old path was outside the workspace.
+                        if path_inside {
+                            if matches!(file.status, 'R' | 'C') {
+                                file.status = 'A';
+                            }
+                            Some(file)
+                        } else {
+                            None
+                        }
+                    }
+                    None => path_inside.then_some(file),
+                }
+            })
+            .collect()
+    }
+}
+
+/// A repository-relative file path with no traversal or `.git` component.
+fn valid_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\0')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != ".." && part != ".git")
+}
+
+/// Up to `limit` commits reachable from HEAD, newest first, after the first
+/// `skip`. A repository without commits has none. Limited to the workspace
+/// folder `root` when it is a subfolder of its repository.
+pub fn log(
+    root: &Path,
+    skip: usize,
+    limit: usize,
+    canceled: &dyn crate::Cancel,
+) -> Result<Vec<Commit>> {
+    Scope::resolve(root, canceled)?.log(skip, limit, canceled)
 }
 
 fn parse_log(text: &str) -> Vec<Commit> {
@@ -195,13 +391,24 @@ fn object(hash: &str) -> Result<&str> {
 }
 
 /// A commit's message body and the files it changed, compared with `parent`
-/// (its first; `None` for a commit without one).
+/// (its first; `None` for a commit without one). Limited to the workspace
+/// folder `root` when it is a subfolder of its repository.
 pub fn detail(
     root: &Path,
     commit: &str,
     parent: Option<&str>,
-    canceled: &Arc<AtomicBool>,
+    canceled: &dyn crate::Cancel,
 ) -> Result<Detail> {
+    Scope::resolve(root, canceled)?.detail(commit, parent, canceled)
+}
+
+fn detail_in(
+    scope: &Scope,
+    commit: &str,
+    parent: Option<&str>,
+    canceled: &dyn crate::Cancel,
+) -> Result<Detail> {
+    let root = &scope.workspace;
     let commit = object(commit)?;
     let body = process::git(
         root,
@@ -225,16 +432,18 @@ pub fn detail(
         "--raw",
         "--numstat",
         "--no-commit-id",
+        "--no-relative",
     ];
     match parent {
         Some(parent) => args.extend([object(parent)?, commit]),
         None => args.extend(["--root", commit]),
     }
-    args.push("--");
+    args.extend(["--", "."]);
     let changes = process::git(root, &args, None, canceled)?.checked()?;
+    let files = scope.filter_changes(parse_changes(&String::from_utf8_lossy(&changes.stdout)));
     Ok(Detail {
         body: String::from_utf8_lossy(&body.stdout).trim().to_owned(),
-        files: parse_changes(&String::from_utf8_lossy(&changes.stdout)),
+        files,
     })
 }
 
@@ -289,19 +498,15 @@ fn parse_changes(text: &str) -> Vec<FileChange> {
     files
 }
 
-/// A file's bytes as `commit` has it.
+/// A file's bytes as `commit` has it, when `path` is inside the workspace
+/// folder `root` (or when `root` is the repository root).
 pub fn file_at(
     root: &Path,
     commit: &str,
     path: &str,
-    canceled: &Arc<AtomicBool>,
+    canceled: &dyn crate::Cancel,
 ) -> Result<Vec<u8>> {
-    let object = format!("{}:{path}", object(commit)?);
-    Ok(
-        process::git(root, &["cat-file", "blob", &object], None, canceled)?
-            .checked()?
-            .stdout,
-    )
+    Scope::resolve(root, canceled)?.file_at(commit, path, canceled)
 }
 
 /// Where a commit sits among the lines of history, and the lines through
@@ -464,5 +669,51 @@ mod tests {
     fn refuses_what_is_not_a_hash() {
         assert!(object("--output=x").is_err());
         assert!(object("abc1234").is_ok());
+    }
+
+    #[test]
+    fn scopes_changes_and_crossing_renames_to_the_workspace() {
+        use std::path::PathBuf;
+        let scope = Scope {
+            workspace: PathBuf::from("/repo/sub"),
+            repository: PathBuf::from("/repo"),
+            prefix: "sub/".into(),
+        };
+        assert!(scope.contains("sub/a.rs"));
+        assert!(!scope.contains("outside.rs"));
+        assert!(!scope.contains("sub/../outside.rs"));
+        assert!(!scope.contains("../outside.rs"));
+        assert!(!scope.contains("/sub/a.rs"));
+        let change = |path: &str, old: Option<&str>, status| FileChange {
+            path: path.into(),
+            old_path: old.map(str::to_owned),
+            status,
+            lines: None,
+        };
+        let files = scope.filter_changes(vec![
+            change("sub/a.rs", None, 'M'),
+            change("outside.rs", None, 'M'),
+            change("sub/in.rs", Some("outside.rs"), 'R'),
+            change("outside.rs", Some("sub/out.rs"), 'R'),
+            change("outside.rs", Some("outside2.rs"), 'R'),
+        ]);
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0].path, "sub/a.rs");
+        assert_eq!(
+            (
+                files[1].path.as_str(),
+                files[1].old_path.as_deref(),
+                files[1].status
+            ),
+            ("sub/in.rs", None, 'A')
+        );
+        assert_eq!(
+            (
+                files[2].path.as_str(),
+                files[2].old_path.as_deref(),
+                files[2].status
+            ),
+            ("sub/out.rs", None, 'D')
+        );
     }
 }

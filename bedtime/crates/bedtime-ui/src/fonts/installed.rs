@@ -3,12 +3,12 @@
 //! and on-demand system glyph fallback.
 use super::{FallbackFaces, PrimaryFaces};
 use bevy::prelude::*;
+#[cfg(test)]
+use egui::FontDefinitions;
 use egui::{
     FontData,
     epaint::text::{FontTweak, VariationCoords},
 };
-#[cfg(test)]
-use egui::FontDefinitions;
 use fontdb::{Database, Family, ID, Query, Source, Style, Weight};
 use skrifa::MetadataProvider as _;
 use std::{
@@ -130,7 +130,7 @@ impl InstalledFonts {
     }
 
     /// `family`'s regular, bold, italic and bold-italic faces in front of
-    /// Bedfont, if it's installed.
+    /// Default, if it's installed.
     #[cfg(test)]
     pub(crate) fn definitions(&self, family: &str) -> Option<FontDefinitions> {
         let primary = self.primary_faces(family)?;
@@ -274,11 +274,8 @@ fn find_via_macos(
     let (index, ps) = first_covering?;
     let key = format!(
         "System Fallback: {}#{index}",
-        ps.as_deref().unwrap_or_else(|| {
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("font")
-        })
+        ps.as_deref()
+            .unwrap_or_else(|| { path.file_name().and_then(|n| n.to_str()).unwrap_or("font") })
     );
     if loaded_keys.contains(&key) {
         return None;
@@ -403,7 +400,7 @@ fn resolve_primary(database: &Database, family: &str) -> Option<PrimaryFaces> {
     let regular = load_face_data(database, regular_id)?;
 
     // Static bold if a genuinely bolder upright face exists; otherwise try
-    // variable `wght`; otherwise fall back to regular.
+    // variable `wght`.
     let static_bold = query_face(database, family, Weight::BOLD, Style::Normal)
         .filter(|&id| {
             id != regular_id
@@ -412,9 +409,7 @@ fn resolve_primary(database: &Database, family: &str) -> Option<PrimaryFaces> {
                     .is_some_and(|f| f.style == Style::Normal && f.weight >= Weight::SEMIBOLD)
         })
         .and_then(|id| load_face_data(database, id));
-    let bold = static_bold
-        .or_else(|| synthesize_variable_bold(&regular))
-        .unwrap_or_else(|| regular.clone());
+    let bold = static_bold.or_else(|| synthesize_variable_bold(&regular));
 
     // Static italic/oblique if present; otherwise try variable `ital`/`slnt`.
     let italic_id = query_italic_face(database, family, Weight::NORMAL);
@@ -444,10 +439,11 @@ fn resolve_primary(database: &Database, family: &str) -> Option<PrimaryFaces> {
 
 fn resolve_fallback_family(database: &Database, family: &str) -> Option<FallbackFaces> {
     let primary = resolve_primary(database, family)?;
-    let bold = (!Arc::ptr_eq(&primary.bold, &primary.regular)).then_some(primary.bold);
+    let regular = primary.regular;
+    let bold = primary.bold.filter(|bold| !Arc::ptr_eq(bold, &regular));
     Some(FallbackFaces {
         name: family.to_owned(),
-        regular: primary.regular,
+        regular,
         bold,
         italic: primary.italic,
         bold_italic: primary.bold_italic,
@@ -455,9 +451,7 @@ fn resolve_fallback_family(database: &Database, family: &str) -> Option<Fallback
 }
 
 fn is_excluded_fallback(face: &fontdb::FaceInfo) -> bool {
-    if face.post_script_name.contains("LastResort")
-        || face.post_script_name == "AppleColorEmoji"
-    {
+    if face.post_script_name.contains("LastResort") || face.post_script_name == "AppleColorEmoji" {
         return true;
     }
     face.families
@@ -498,9 +492,18 @@ fn known_fallback_rank(family: &str) -> u8 {
         "Menlo" | "SF Mono" | "Apple Symbols" | "STIX Two Math" | "STIX Two Text"
         | "STIXGeneral" | "DejaVu Sans Mono" | "DejaVu Sans" | "Symbola" => 0,
         // Clean broad-coverage system UI / script fonts
-        "PingFang SC" | "PingFang TC" | "PingFang HK" | "Hiragino Sans"
-        | "Apple SD Gothic Neo" | "Arial Unicode MS" | "Geneva" | "Lucida Grande"
-        | "Helvetica Neue" | "Noto Sans" | "Noto Sans Mono" | "Noto Sans Symbols"
+        "PingFang SC"
+        | "PingFang TC"
+        | "PingFang HK"
+        | "Hiragino Sans"
+        | "Apple SD Gothic Neo"
+        | "Arial Unicode MS"
+        | "Geneva"
+        | "Lucida Grande"
+        | "Helvetica Neue"
+        | "Noto Sans"
+        | "Noto Sans Mono"
+        | "Noto Sans Symbols"
         | "Noto Sans Symbols 2" => 1,
         name if name.starts_with("Noto ") || name.starts_with("Hiragino ") => 2,
         _ => 3,
@@ -554,19 +557,11 @@ impl Catalog {
         }
 
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let mut candidates: Vec<(
-            (u8, u8, u8, u16, u8, u8, String),
-            ID,
-            String,
-        )> = database
+        let mut candidates: Vec<((u8, u8, u8, u16, u8, u8, String), ID, String)> = database
             .faces()
             .filter(|face| !is_excluded_fallback(face))
             .map(|face| {
-                let family = face
-                    .families
-                    .first()
-                    .map(|(n, _)| n.as_str())
-                    .unwrap_or("");
+                let family = face.families.first().map(|(n, _)| n.as_str()).unwrap_or("");
                 let tier = source_tier(&face.source, home.as_deref());
                 let hidden_rank = u8::from(family.starts_with('.'));
                 let style_rank = match face.style {
@@ -601,10 +596,7 @@ impl Catalog {
             if !seen_keys.insert(key.clone()) {
                 continue;
             }
-            if let Some(ranges) = database
-                .with_face_data(id, build_fallback_ranges)
-                .flatten()
-            {
+            if let Some(ranges) = database.with_face_data(id, build_fallback_ranges).flatten() {
                 fallbacks.push(FallbackFace { id, key, ranges });
             }
         }
@@ -641,10 +633,12 @@ pub(crate) fn poll(fonts: Option<ResMut<InstalledFonts>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fonts::{DEFAULT_FAMILY, monospace_bold, resolve};
+    use crate::fonts::{
+        DEFAULT_FAMILY, monospace_bold, monospace_bold_italic, monospace_italic, resolve,
+    };
     use bevy::ecs::system::RunSystemOnce;
 
-    /// A database holding only the bundled Bedfont faces.
+    /// A database holding only the bundled Default (Space Mono) faces.
     fn bundled() -> Database {
         let mut database = Database::new();
         for (name, face) in crate::fonts::definitions().font_data {
@@ -693,43 +687,89 @@ mod tests {
         };
         assert!(family.monospaced);
         let name = family.name.clone();
-        assert!(primary(&resolve(&world, Some(&name), &[]).unwrap()));
-        assert!(!primary(&resolve(&world, Some("Missing family"), &[]).unwrap()));
-        assert!(!primary(&resolve(&world, Some(DEFAULT_FAMILY), &[]).unwrap()));
+        let faces = installed
+            .primary_faces(&name)
+            .expect("bundled family resolves");
+        assert!(faces.bold.is_some(), "bundled family must have a bold face");
+        assert!(
+            faces.italic.is_some(),
+            "bundled family must have an italic face"
+        );
+        assert!(
+            faces.bold_italic.is_some(),
+            "bundled family must have a bold-italic face"
+        );
+        let defs = resolve(&world, Some(&name), &[]).unwrap();
+        assert!(primary(&defs));
+        assert!(defs.families.contains_key(&monospace_italic(1.0).family));
+        assert!(
+            defs.families
+                .contains_key(&monospace_bold_italic(1.0).family)
+        );
+        assert!(!primary(
+            &resolve(&world, Some("Missing family"), &[]).unwrap()
+        ));
+        assert!(!primary(
+            &resolve(&world, Some(DEFAULT_FAMILY), &[]).unwrap()
+        ));
     }
 
     #[test]
-    fn without_discovery_a_named_family_is_bedfont() {
+    fn without_discovery_a_named_family_is_default() {
         let world = World::new();
         assert!(!primary(&resolve(&world, Some("Anything"), &[]).unwrap()));
     }
 
     #[test]
-    fn installed_regular_and_bold_replace_primary_fonts_and_keep_unicode_fallbacks() {
+    fn installed_styles_replace_primary_fonts_and_keep_unicode_fallbacks() {
         let mut world = World::new();
         world.insert_resource(InstalledFonts::discover(bundled));
         finish(&mut world);
         let installed = world.resource::<InstalledFonts>();
         let family = installed.families()[0].name.clone();
+        let defs = installed.definitions(&family).unwrap();
+        assert!(defs.families.contains_key(&monospace_bold(1.0).family));
+        assert!(defs.families.contains_key(&monospace_italic(1.0).family));
+        assert!(
+            defs.families
+                .contains_key(&monospace_bold_italic(1.0).family)
+        );
         let context = egui::Context::default();
-        context.set_fonts(installed.definitions(&family).unwrap());
+        context.set_fonts(defs);
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             ui.fonts_mut(|fonts| {
                 let regular = egui::FontId::monospace(13.5);
-                let bold = monospace_bold(13.5);
-                assert_eq!(fonts.row_height(&regular), fonts.row_height(&bold));
-                assert_eq!(
-                    fonts.glyph_width(&regular, 'M'),
-                    fonts.glyph_width(&bold, 'M')
-                );
-                for text in ["Regular", "∑ ⏵"] {
+                let styles = [
+                    regular.clone(),
+                    monospace_bold(13.5),
+                    monospace_italic(13.5),
+                    monospace_bold_italic(13.5),
+                ];
+                let height = fonts.row_height(&regular);
+                let mut meshes = Vec::new();
+                for style in &styles {
+                    assert_eq!(fonts.row_height(style), height);
+                    assert_eq!(
+                        fonts.glyph_width(style, 'M'),
+                        fonts.glyph_width(&regular, 'M')
+                    );
+                    for text in ["Regular", "∑ ✙"] {
+                        let galley =
+                            fonts.layout_no_wrap(text.into(), style.clone(), egui::Color32::WHITE);
+                        assert!(galley.size().x > 0.0);
+                    }
                     let galley =
-                        fonts.layout_no_wrap(text.into(), regular.clone(), egui::Color32::WHITE);
-                    assert!(galley.size().x > 0.0);
+                        fonts.layout_no_wrap("Styles".into(), style.clone(), egui::Color32::WHITE);
+                    meshes.push(galley.rows[0].visuals.mesh.clone());
                 }
-                let normal = fonts.layout_no_wrap("Bold".into(), regular, egui::Color32::WHITE);
-                let bold = fonts.layout_no_wrap("Bold".into(), bold, egui::Color32::WHITE);
-                assert_ne!(normal.rows[0].visuals.mesh, bold.rows[0].visuals.mesh);
+                for i in 0..meshes.len() {
+                    for j in (i + 1)..meshes.len() {
+                        assert_ne!(
+                            meshes[i], meshes[j],
+                            "installed styles {i} and {j} must draw distinct glyphs"
+                        );
+                    }
+                }
             });
         });
         output.textures_delta.clear();
@@ -737,25 +777,69 @@ mod tests {
     }
 
     #[test]
+    fn installed_regular_without_styles_ignores_absent_faces() {
+        let mut db = Database::new();
+        db.load_font_data(include_bytes!("../../assets/fonts/SpaceMono-Regular.ttf").to_vec());
+        let primary = resolve_primary(&db, "Space Mono").expect("regular resolved");
+        assert!(primary.bold.is_none());
+        assert!(primary.italic.is_none());
+        assert!(primary.bold_italic.is_none());
+        let fallback = resolve_fallback_family(&db, "Space Mono").expect("fallback resolved");
+        assert!(fallback.bold.is_none());
+        assert!(fallback.italic.is_none());
+        assert!(fallback.bold_italic.is_none());
+    }
+
+    #[test]
     fn fallback_lookup_finds_installed_font_covering_a_missing_symbol() {
         let mut world = World::new();
         world.insert_resource(InstalledFonts::discover(|| {
             let mut db = Database::new();
-            db.load_font_data(
-                include_bytes!("../../assets/fonts/DejaVuSansMono.ttf").to_vec(),
-            );
+            db.load_font_data(include_bytes!("../../assets/fonts/DejaVuSansMono.ttf").to_vec());
             db
         }));
         finish(&mut world);
         let installed = world.resource::<InstalledFonts>();
         let loaded = HashSet::new();
         let (key, data) = installed
-            .find_fallback_in_catalog('✢', &loaded)
-            .expect("DejaVu Sans Mono covers ✢");
-        assert!(crate::fonts::face_covers(&data, '✢'));
+            .find_fallback_in_catalog('✙', &loaded)
+            .expect("DejaVu Sans Mono covers ✙");
+        assert!(crate::fonts::face_covers(&data, '✙'));
         // Already-loaded faces aren't returned again.
         let loaded = HashSet::from([key]);
-        assert!(installed.find_fallback_in_catalog('✢', &loaded).is_none());
+        assert!(installed.find_fallback_in_catalog('✙', &loaded).is_none());
+    }
+
+    #[test]
+    fn fallback_lookup_finds_pua_glyph_in_the_catalog() {
+        let mut world = World::new();
+        world.insert_resource(InstalledFonts::discover(|| {
+            let mut db = Database::new();
+            db.load_font_data(include_bytes!("../../assets/fonts/DejaVuSansMono.ttf").to_vec());
+            db
+        }));
+        finish(&mut world);
+        let installed = world.resource::<InstalledFonts>();
+        let ch = '\u{f6c5}';
+        let loaded = HashSet::new();
+        let (key, data) = installed
+            .find_fallback(ch, &loaded)
+            .expect("DejaVu Sans Mono covers U+F6C5");
+        assert!(crate::fonts::face_covers(&data, ch));
+        let loaded = HashSet::from([key]);
+        assert!(installed.find_fallback(ch, &loaded).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pua_ranges_bypass_coretext() {
+        assert!(is_pua('\u{e000}'));
+        assert!(is_pua('\u{f8ff}'));
+        assert!(is_pua('\u{f0000}'));
+        assert!(is_pua('\u{10fffd}'));
+        assert!(!is_pua('\u{d7ff}'));
+        assert!(!is_pua('\u{f900}'));
+        assert!(!is_pua('✢'));
     }
 
     #[cfg(target_os = "macos")]
@@ -768,7 +852,14 @@ mod tests {
         let mut db = Database::new();
         db.load_font_file(path).unwrap();
         let primary = resolve_primary(&db, "Menlo").expect("Menlo resolved");
-        assert!(primary.italic.is_some(), "Menlo must resolve a real italic face");
+        assert!(
+            primary.bold.is_some(),
+            "Menlo must resolve a real bold face"
+        );
+        assert!(
+            primary.italic.is_some(),
+            "Menlo must resolve a real italic face"
+        );
         assert!(
             primary.bold_italic.is_some(),
             "Menlo must resolve a real bold-italic face"
@@ -777,15 +868,11 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(defs);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let (font, faux) =
-                crate::fonts::styled(ui.ctx(), egui::FontId::monospace(13.5), false, true);
+            let font = crate::fonts::styled(ui.ctx(), egui::FontId::monospace(13.5), false, true);
             assert_eq!(font, crate::fonts::monospace_italic(13.5));
-            assert!(!faux, "real italic face must disable synthetic slant");
 
-            let (font, faux) =
-                crate::fonts::styled(ui.ctx(), egui::FontId::monospace(13.5), true, true);
+            let font = crate::fonts::styled(ui.ctx(), egui::FontId::monospace(13.5), true, true);
             assert_eq!(font, crate::fonts::monospace_bold_italic(13.5));
-            assert!(!faux, "real bold-italic face must disable synthetic slant");
 
             ui.fonts_mut(|fonts| {
                 let regular = fonts.layout_no_wrap(

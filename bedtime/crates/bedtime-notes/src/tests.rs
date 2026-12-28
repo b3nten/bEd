@@ -16,11 +16,15 @@ fn labels_fall_back_to_the_first_line_then_untitled() {
         id: 0,
         title: "  ".into(),
         text: "\n  first line \nsecond".into(),
+        pinned: false,
     };
     assert_eq!(note.label(), "first line");
+    assert_eq!(note.preview(), Some("second"));
     note.title = "Plans".into();
     assert_eq!(note.label(), "Plans");
+    assert_eq!(note.preview(), Some("first line"));
     assert_eq!(Note::default().label(), "Untitled");
+    assert_eq!(Note::default().preview(), None);
 }
 
 #[test]
@@ -62,6 +66,7 @@ fn every_change_is_undone_by_its_inverse() {
             id,
             title: "b".into(),
         },
+        NoteChange::SetPinned { id, pinned: true },
         NoteChange::EditText {
             id,
             range: 0..5,
@@ -253,4 +258,61 @@ fn the_list_hides_and_shows_again() {
     assert!(world.get::<NotesPanel>(panel).unwrap().list_hidden);
     apply(world, panel, vec![Intent::HideList(false)]);
     assert!(!world.get::<NotesPanel>(panel).unwrap().list_hidden);
+}
+
+#[test]
+fn pinned_notes_float_to_the_top_and_can_be_undone() {
+    let store = MemoryStore::default();
+    let (mut app, panel) = session(&store);
+    let world = app.world_mut();
+    apply(world, panel, vec![Intent::New]);
+    let first = selected(world, panel).unwrap();
+    apply(world, panel, vec![Intent::Rename(first, "First".into())]);
+    apply(world, panel, vec![Intent::New]);
+    let second = selected(world, panel).unwrap();
+    apply(world, panel, vec![Intent::Rename(second, "Second".into())]);
+
+    // Unpinned order is newest first: second, first.
+    let before = read(world, panel);
+    assert_eq!(
+        before.ordered().iter().map(|n| n.id).collect::<Vec<_>>(),
+        vec![second, first]
+    );
+
+    // Pinning `first` puts it ahead of `second`.
+    apply(world, panel, vec![Intent::SetPinned(first, true)]);
+    let pinned = read(world, panel);
+    assert!(pinned.get(first).unwrap().pinned);
+    assert_eq!(
+        pinned.ordered().iter().map(|n| n.id).collect::<Vec<_>>(),
+        vec![first, second]
+    );
+    assert_eq!(pinned.first_id(), Some(first));
+    assert_eq!(pinned.shown_after_removing(first), Some(second));
+
+    // Undoing restores its unpinned state.
+    let doc = document(world, panel).unwrap().id();
+    world.bedtime_mut().undo_document(doc).unwrap();
+    assert!(!read(world, panel).get(first).unwrap().pinned);
+}
+
+#[test]
+fn narrow_breakpoint_scales_with_font_and_opening_a_note_leaves_the_list() {
+    assert!(is_narrow_width(300.0, 13.5));
+    assert!(!is_narrow_width(500.0, 13.5));
+    // Zoomed-in text switches to narrow sooner for the same point width.
+    assert!(is_narrow_width(500.0, 20.0));
+
+    let (mut app, panel) = session(&MemoryStore::default());
+    let world = app.world_mut();
+    apply(world, panel, vec![Intent::New]);
+    let id = selected(world, panel).unwrap();
+    world.get_mut::<NotesView>(panel).unwrap().narrow_list = true;
+
+    apply(world, panel, vec![Intent::Select(id)]);
+    assert!(!world.get::<NotesView>(panel).unwrap().narrow_list);
+
+    world.get_mut::<NotesView>(panel).unwrap().narrow_list = true;
+    apply(world, panel, vec![Intent::New]);
+    assert!(!world.get::<NotesView>(panel).unwrap().narrow_list);
 }

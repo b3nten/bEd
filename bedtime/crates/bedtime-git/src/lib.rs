@@ -1,5 +1,6 @@
 //! GUI-free, typed Git operations. Git owns index locks, hooks, signing and config.
 //! Call `execute` from a worker, or use `Job`; neither API performs UI work.
+mod failure;
 pub mod history;
 mod process;
 mod repository;
@@ -17,7 +18,25 @@ use std::{
     thread,
 };
 
-pub use repository::execute;
+pub use repository::{execute, execute_with_cancel};
+
+/// Polled by the synchronous runner, including while waiting for Git or a lock.
+pub trait Cancel {
+    fn is_cancelled(&self) -> bool;
+}
+
+impl Cancel for Arc<AtomicBool> {
+    fn is_cancelled(&self) -> bool {
+        self.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(feature = "workbench")]
+impl Cancel for bedtime_workbench::Cancellation {
+    fn is_cancelled(&self) -> bool {
+        self.is_cancelled()
+    }
+}
 
 #[cfg(feature = "workbench")]
 pub mod workbench;
@@ -160,6 +179,14 @@ pub struct Status {
     pub entries: Vec<StatusEntry>,
     pub branches: Vec<String>,
     pub snapshot: String,
+    /// HEAD, branch, operation and staged content, independent of worktree edits.
+    #[serde(default)]
+    pub index_snapshot: String,
+    /// Entries Git reported with names we cannot represent (including staged ones).
+    #[serde(default)]
+    pub hidden: usize,
+    #[serde(default)]
+    pub hidden_staged: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -290,7 +317,9 @@ impl Job {
         let stop = canceled.clone();
         let (sender, completed) = mpsc::sync_channel(1);
         let worker = thread::spawn(move || {
-            let _ = sender.send(repository::execute_with_cancel(&root, &operation, stop));
+            let _ = sender.send(repository::execute_with_cancel(
+                &root, &operation, &stop, None,
+            ));
         });
         Self {
             canceled,

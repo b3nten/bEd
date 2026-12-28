@@ -29,7 +29,8 @@ pub(super) fn draw_details(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    tool: &mut ToolRow,
+    tool: &ToolRow,
+    markdown: &mut Option<MarkdownView>,
     cwd: &Path,
     intents: &mut Vec<ChatIntent>,
 ) {
@@ -39,13 +40,13 @@ pub(super) fn draw_details(
         return;
     }
     match tool.name.as_str() {
-        "edit" | "write" => draw_change(ui, context, index, tool, cwd, intents, &colors),
+        "edit" | "write" => draw_change(ui, context, index, tool, markdown, cwd, intents, &colors),
         "bash" | "shell" => draw_bash(ui, context, tool, &colors),
         "host_info" => draw_host(ui, context, tool, &colors),
-        "read" | "view_image" => draw_read(ui, context, index, tool, &colors),
-        "web_fetch" => draw_web_fetch(ui, context, index, tool, intents, &colors),
+        "read" | "view_image" => draw_read(ui, context, index, tool, markdown, &colors),
+        "web_fetch" => draw_web_fetch(ui, context, index, tool, markdown, intents, &colors),
         "web_search" => draw_web_search(ui, context, tool, intents, &colors),
-        "skill" => draw_skill(ui, context, index, tool, &colors),
+        "skill" => draw_skill(ui, context, index, tool, markdown, &colors),
         name if is_file_list_tool(name) => {
             let hits = tool
                 .result
@@ -71,7 +72,7 @@ fn mono_font(ui: &egui::Ui) -> egui::FontId {
 }
 
 fn mono_bold(ui: &egui::Ui) -> egui::FontId {
-    bedtime::ui::fonts::monospace_bold(Control::font(ui))
+    bedtime::ui::fonts::styled(ui.ctx(), mono_font(ui), true, false)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -781,7 +782,7 @@ fn ansi_job(
             } else {
                 color
             };
-            let (font, faux_italics) = bedtime::ui::fonts::styled(
+            let font = bedtime::ui::fonts::styled(
                 ui.ctx(),
                 mono.clone(),
                 span.style.bold,
@@ -798,7 +799,6 @@ fn ansi_job(
                 egui::TextFormat {
                     font_id: font,
                     color,
-                    italics: faux_italics,
                     underline,
                     ..Default::default()
                 },
@@ -834,7 +834,8 @@ fn draw_read(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    tool: &mut ToolRow,
+    tool: &ToolRow,
+    markdown: &mut Option<MarkdownView>,
     colors: &TranscriptColors,
 ) {
     let Some(result) = tool.result.as_ref() else {
@@ -857,9 +858,7 @@ fn draw_read(
     if let Some(excerpt) = parse_read(text) {
         let language = path.as_deref().map(language_for).unwrap_or("");
         let source = fenced(language, &excerpt.code());
-        let view = tool
-            .view
-            .get_or_insert_with(|| transcript_markdown(&source));
+        let view = markdown.get_or_insert_with(|| transcript_markdown(&source));
         ui.push_id(("celeste-tool-md", index), |ui| {
             let _ = scroll_markdown(ui, context, index, view);
         });
@@ -1069,7 +1068,8 @@ fn draw_change(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    tool: &mut ToolRow,
+    tool: &ToolRow,
+    markdown: &mut Option<MarkdownView>,
     cwd: &Path,
     intents: &mut Vec<ChatIntent>,
     colors: &TranscriptColors,
@@ -1107,9 +1107,15 @@ fn draw_change(
             colors,
         );
         match argument_string(tool, &["content"]) {
-            Some(content) => {
-                draw_code_content(ui, context, index, tool, path.as_deref(), &content, colors)
-            }
+            Some(content) => draw_code_content(
+                ui,
+                context,
+                index,
+                markdown,
+                path.as_deref(),
+                &content,
+                colors,
+            ),
             None => detail_text(ui, text.trim(), colors.ink),
         }
     } else {
@@ -1121,7 +1127,7 @@ fn draw_code_content(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    tool: &mut ToolRow,
+    markdown: &mut Option<MarkdownView>,
     path: Option<&Path>,
     content: &str,
     colors: &TranscriptColors,
@@ -1134,9 +1140,7 @@ fn draw_code_content(
     let shown = lines.len().min(MAX_CODE_LINES);
     let language = path.map(language_for).unwrap_or("");
     let source = fenced(language, &lines[..shown].join("\n"));
-    let view = tool
-        .view
-        .get_or_insert_with(|| transcript_markdown(&source));
+    let view = markdown.get_or_insert_with(|| transcript_markdown(&source));
     ui.push_id(("celeste-tool-md", index), |ui| {
         let _ = scroll_markdown(ui, context, index, view);
     });
@@ -1700,7 +1704,8 @@ fn draw_web_fetch(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    tool: &mut ToolRow,
+    tool: &ToolRow,
+    markdown: &mut Option<MarkdownView>,
     intents: &mut Vec<ChatIntent>,
     colors: &TranscriptColors,
 ) {
@@ -1726,7 +1731,7 @@ fn draw_web_fetch(
         ui.add(Text::new(title.as_str()).color(colors.ink).strong().wrap());
     }
     if !body.trim().is_empty() {
-        let view = tool.view.get_or_insert_with(|| transcript_markdown(&body));
+        let view = markdown.get_or_insert_with(|| transcript_markdown(&body));
         ui.push_id(("celeste-tool-md", index), |ui| {
             if let Some(link) = scroll_markdown(ui, context, index, view) {
                 intents.push(ChatIntent::OpenLink(link));
@@ -1799,7 +1804,8 @@ fn draw_skill(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    tool: &mut ToolRow,
+    tool: &ToolRow,
+    markdown: &mut Option<MarkdownView>,
     colors: &TranscriptColors,
 ) {
     let Some(result) = tool.result.as_ref() else {
@@ -1824,7 +1830,7 @@ fn draw_skill(
         for line in header {
             ui.add(Text::small(line).color(colors.dim).truncate());
         }
-        let view = tool.view.get_or_insert_with(|| transcript_markdown(&body));
+        let view = markdown.get_or_insert_with(|| transcript_markdown(&body));
         ui.push_id(("celeste-tool-md", index), |ui| {
             let _ = scroll_markdown(ui, context, index, view);
         });

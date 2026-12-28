@@ -1,11 +1,12 @@
 # bedtime-http-client
 
-Compose HTTP requests, send them and read the response: the engine, saved
-requests, and (feature `workbench`, on by default) the HTTP client panel.
+Compose HTTP requests in standard `.http` / `.rest` files, send them, and read
+the responses: the engine, lossless `.http` parser/editor, `curl` import/export,
+`http-client.env.json` environments, and (feature `workbench`, on by default)
+the HTTP client document viewer.
 
 ```rust,ignore
 app.add_plugins(HttpClientPlugin);
-world.spawn((HttpClientPanel::default(), InArea(area)));
 ```
 
 Or the engine alone:
@@ -39,20 +40,36 @@ follow redirects (up to 10; otherwise the redirect is the response).
 TLS is rustls with Mozilla's roots (`webpki-roots`), so certificates trusted
 only by the system keychain (a local development CA) aren't trusted yet.
 
-## Saved requests
+## `.http` files and environments (`http_file`)
 
-A `Collection` is a list of `SavedRequest`s (name, method, URL, query
-params, headers, body) and the variables they share. Params, headers and
-variables are `Field`s: a name and value that can be switched off without
-being deleted. `resolve` makes a saved request a `Request`:
+Requests live in plain-text `.http` / `.rest` files—committable, readable by
+humans and agents, and editable in both Visual mode and the code editor:
 
-- `{{name}}` anywhere (URL, params, headers, body) becomes the value of the
-  enabled variable called `name`; an unknown one is an error, not sent as
-  written. Values aren't filled in again.
-- Enabled, named params are added to the URL's query (before any
-  `#fragment`), percent-encoded; the URL may already have a query.
-- Enabled, named headers go out in order. The body is sent as written; its
-  `Content-Type` is a header like any other.
+```http
+@base = http://localhost:3000
+
+### List users
+GET {{base}}/users?limit=20
+Accept: application/json
+# X-Debug: 1
+
+### Create user
+POST {{base}}/users
+Content-Type: application/json
+
+{"name": "ada"}
+```
+
+- Every parsed block, `@var = value`, header, and body keeps its UTF-8 byte
+  span, so Visual edits splice directly into the shared `TextBuffer` without
+  clobbering comments or other requests.
+- Unchecking a header comments it out (`# Header: value`); unchecking a query
+  param stores it as a commented `# &key=val` continuation line.
+- `http-client.env.json` (committed) and `http-client.private.env.json`
+  (gitignored) are discovered walking up from the `.http` file to workspace
+  `Root`, with precedence `private env > shared env > file @var`.
+- `curl::parse_curl` and `curl::to_curl` support pasting `curl` commands right
+  into the URL bar and exporting any request back as `curl`.
 
 ## Reading a body
 
@@ -67,8 +84,6 @@ being deleted. `resolve` makes a saved request a `Request`:
 - Text is decoded from its charset: a BOM, else the header's `charset`, else
   what an HTML `<meta>` or the `<?xml?>` declaration says, else UTF-8
   (`encoding_rs`, so `ISO-8859-1` reads as `windows-1252`, as in browsers).
-  Bytes that aren't valid are replaced with `�` rather than calling the body
-  binary; the panel notes the charset and any replacing.
 
 `pretty_json` indents a JSON body two spaces a level, re-indenting the text
 rather than parsing and printing it, so keys keep their order and numbers
@@ -76,31 +91,29 @@ their digits.
 
 ## The panel (feature `workbench`)
 
-`HttpClientPanel` edits the workspace's requests (`HttpRequests`, saved in
-`WorkbenchStore` as `http_requests.ron`) and sends them.
+`HttpClientPanel` is the default viewer for `.http` and `.rest` files
+(`TextBuffer`), while `EditorPanel` stays available via *Open With* / *Open to
+the Side*. `File ▸ New HTTP Request` and `View ▸ HTTP Client` open an untitled
+`.http` scratchpad ready to type into immediately.
 
-- **Requests** run down the side: each its method and name (or URL), with a
-  spinner while it's on its way. **+** adds one and puts the cursor in its
-  URL; right-click to Duplicate or Delete (confirmed). **Variables** at the
-  bottom edits the shared variables.
-- **The request:** its name, then method, URL and Send (Cancel while it's
-  sending). Enter in the URL, or Cmd/Ctrl+Enter anywhere in the panel, sends
-  it. Under them, tabs for Params, Headers and Body.
-- **The response:** status (colored by class), time, size and the final URL
-  after redirects; then Body and Headers. The body is a `bedtime_ui::CodeView`:
-  coloured by its language, selectable, with find (Cmd/Ctrl+F), Wrap and
-  Copy. A JSON body is indented, with Raw to see it as it came. At most 1 MB
-  is shown. An image (any `image/*`, SVG included) is decoded on the request's
-  thread and shown in a `bedtime_ui::image::ImageView` (zoom, pan); JSON can
-  show as a `bedtime_ui::data::DataTree` (Tree); other bytes show in a
-  `bedtime_ui::hex::HexViewer`. A
-  request that couldn't be sent says why.
+- **Responsive split**: side-by-side (Request | Response) when wide, stacked
+  when narrow, with a draggable divider.
+- **Visual mode** (default): anchored Method / URL / Env / Send bar, compact
+  `Body`, `Params`, `Headers`, and `Auth` tabs, a collapsible multi-request
+  rail that stays hidden for 1-request files, a Variables & Environments
+  popover, and floating `Visual | Source` and body format (`JSON`, `Format`)
+  controls.
+- **Source mode**: embeds the real `bedtime-code` editor (`draw_editor`) over
+  the same `TextBuffer`—move the caret into any `###` block and press
+  Cmd/Ctrl+Enter (or click the floating `Send` pill) to run it live against
+  the Response pane beside it.
+- **Response pane**: full-bleed `CodeView`, `DataTree`, `ImageView`, or
+  `HexViewer` with a pinned floating status/tab/history pill and a top-right
+  floating toolbar (`JSON | Raw | Tree`, `Wrap`, `Copy`, `Save`).
 
 Requests run on `ManagedWork` tasks owned by the panel, so closing it or
-quitting cancels them. Responses (`Exchanges`, one per request) are kept in
-memory only. Drawing edits a copy of the requests, written back when it
-changed; adding, duplicating, deleting, sending and cancelling are intents
-applied in `Update` (`HttpClientSystems`).
+quitting cancels them. Per-request response history (up to 10 responses) is
+kept in memory.
 
 Tests run against a local server; `cargo test -p bedtime-http-client --
 --ignored` also checks HTTPS against example.com. `tests/automation/http_client.py`

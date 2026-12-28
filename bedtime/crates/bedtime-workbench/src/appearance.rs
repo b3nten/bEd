@@ -41,7 +41,7 @@ settings! {
             ui: custom(theme_row),
             apply: |world, theme| world.resource_mut::<AppearanceSettings>().theme = theme.clone(),
         }
-        /// An installed font family; `None` is the bundled Bedfont.
+        /// An installed font family; `None` is the bundled Default.
         pub FontFamily: Option<String> {
             default: None,
             key: "appearance.font_family",
@@ -50,7 +50,7 @@ settings! {
             apply: |world, family| world.resource_mut::<AppearanceSettings>().font_family = family.clone(),
         }
         /// Additional installed font families checked right after the primary
-        /// font, ahead of Bedfont and automatic system fallbacks.
+        /// font, ahead of Default and automatic system fallbacks.
         pub FallbackFonts: Vec<String> {
             default: Vec::new(),
             key: "appearance.fallback_fonts",
@@ -458,7 +458,7 @@ fn font_choices(_: &World, chosen: &Option<String>) -> (Vec<String>, Option<Stri
     (chosen.iter().cloned().collect(), None)
 }
 
-/// Bedfont and the installed monospaced families.
+/// Default and the installed monospaced families.
 fn font_family_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer: StoreId) {
     let chosen = world.bedtime().settings().get_at::<FontFamily>(layer);
     let (families, note) = font_choices(world, &chosen);
@@ -656,7 +656,12 @@ mod tests {
             .settings_mut()
             .clear::<FallbackFonts>(global)
             .unwrap();
-        assert!(world.resource::<AppearanceSettings>().fallback_fonts.is_empty());
+        assert!(
+            world
+                .resource::<AppearanceSettings>()
+                .fallback_fonts
+                .is_empty()
+        );
     }
 
     #[test]

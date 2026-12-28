@@ -188,6 +188,135 @@ pub fn substitute(text: &str, variables: &[Field]) -> Result<String, String> {
     Ok(out)
 }
 
+/// `text` with each known `{{name}}` replaced, and the names of any unknown
+/// variables referenced (in order, deduplicated).
+pub fn substitute_preview(text: &str, variables: &[Field]) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(text.len());
+    let mut missing = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let Some(length) = rest[start + 2..].find("}}") else {
+            break;
+        };
+        let name = rest[start + 2..start + 2 + length].trim();
+        out.push_str(&rest[..start]);
+        if let Some(value) = variables
+            .iter()
+            .rev()
+            .find(|v| v.enabled && v.name.trim() == name)
+        {
+            out.push_str(&value.value);
+        } else {
+            out.push_str(&rest[start..start + 2 + length + 2]);
+            if !name.is_empty() && !missing.iter().any(|m| m == name) {
+                missing.push(name.to_owned());
+            }
+        }
+        rest = &rest[start + 2 + length + 2..];
+    }
+    out.push_str(rest);
+    (out, missing)
+}
+
+/// Split `url` into `(base, params, fragment)`: `base` is before `?` (and `#`),
+/// `params` are decoded `(name, value)` pairs from the query string, and
+/// `fragment` is `#...` or empty.
+pub fn split_query(url: &str) -> (&str, Vec<(String, String)>, &str) {
+    let (without_frag, fragment) = match url.find('#') {
+        Some(at) => url.split_at(at),
+        None => (url, ""),
+    };
+    let Some(q) = without_frag.find('?') else {
+        return (without_frag, Vec::new(), fragment);
+    };
+    let base = &without_frag[..q];
+    let query = &without_frag[q + 1..];
+    if query.is_empty() {
+        return (base, Vec::new(), fragment);
+    }
+    let mut params = Vec::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = match pair.split_once('=') {
+            Some((k, v)) => (percent_decode(k), percent_decode(v)),
+            None => (percent_decode(pair), String::new()),
+        };
+        params.push((k, v));
+    }
+    (base, params, fragment)
+}
+
+/// Replace `url`'s query string with `params`, keeping `{{var}}` placeholders
+/// intact so the URL stays editable in a `.http` file.
+pub fn replace_query(url: &str, params: &[(String, String)]) -> String {
+    let (base, _, fragment) = split_query(url);
+    if params.is_empty() {
+        let mut out = base.to_owned();
+        out.push_str(fragment);
+        return out;
+    }
+    let mut out = base.to_owned();
+    out.push('?');
+    for (i, (name, value)) in params.iter().enumerate() {
+        if i > 0 {
+            out.push('&');
+        }
+        encode_template(&mut out, name);
+        if !value.is_empty() || !name.is_empty() {
+            out.push('=');
+            encode_template(&mut out, value);
+        }
+    }
+    out.push_str(fragment);
+    out
+}
+
+/// Decode `%XX` sequences (and `+` as space) in a query component.
+pub fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Percent-encode a query component while leaving `{{var}}` expressions
+/// untouched so template URLs round-trip cleanly.
+fn encode_template(out: &mut String, text: &str) {
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let Some(length) = rest[start + 2..].find("}}") else {
+            break;
+        };
+        encode(out, &rest[..start]);
+        out.push_str(&rest[start..start + 2 + length + 2]);
+        rest = &rest[start + 2 + length + 2..];
+    }
+    encode(out, rest);
+}
+
 /// `url` with `params` added to its query (before any `#fragment`), each
 /// name and value percent-encoded.
 pub fn with_query(url: &str, params: &[(String, String)]) -> String {

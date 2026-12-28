@@ -428,7 +428,12 @@ impl<'a> Draw<'a> {
         if level <= 2 && !self.compact {
             ui.add_space(self.body.size * 0.4);
         }
-        let font = crate::fonts::monospace_bold(self.body.size * scale);
+        let font = crate::fonts::styled(
+            ui.ctx(),
+            egui::FontId::monospace(self.body.size * scale),
+            true,
+            false,
+        );
         let color = if level >= 6 { self.muted } else { self.text };
         let response = self.inline(ui, text, &font, color);
         if self.scroll_to.as_deref() == Some(anchor) {
@@ -591,15 +596,19 @@ impl<'a> Draw<'a> {
     ) -> egui::TextFormat {
         let style = run.style;
         let italic = style.emphasis || style.image;
-        let (font_id, faux_italics) = if style.code {
-            crate::fonts::styled(ctx, egui::FontId::monospace(font.size), style.strong, italic)
+        let font_id = if style.code {
+            crate::fonts::styled(
+                ctx,
+                egui::FontId::monospace(font.size),
+                style.strong,
+                italic,
+            )
         } else {
             crate::fonts::styled(ctx, font.clone(), style.strong, italic)
         };
         let mut format = egui::TextFormat {
             font_id,
             color,
-            italics: faux_italics,
             ..Default::default()
         };
         if style.code {
@@ -709,7 +718,12 @@ impl<'a> Draw<'a> {
                     };
                     ui.label(
                         egui::RichText::new(title)
-                            .font(crate::fonts::monospace_bold(size))
+                            .font(crate::fonts::styled(
+                                ui.ctx(),
+                                egui::FontId::monospace(size),
+                                true,
+                                false,
+                            ))
                             .color(bar),
                     );
                 }
@@ -799,7 +813,7 @@ impl<'a> Draw<'a> {
     ) {
         self.counter += 1;
         let id = ui.id().with(("table", self.counter));
-        let bold = crate::fonts::monospace_bold(self.body.size);
+        let bold = crate::fonts::styled(ui.ctx(), self.body.clone(), true, false);
         let body = self.body.clone();
         let wrap = self.wrap_blocks;
         let columns = head

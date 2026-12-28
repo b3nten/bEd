@@ -45,8 +45,8 @@ frame_rate = ["dep:bedtime-frame-rate", "workbench"]
 git = ["dep:bedtime-git", "code", "file_explorer"]
 # Any file's bytes.
 hex = ["dep:bedtime-hex", "workbench", "filesystem"]
-# The HTTP client panel.
-http_client = ["dep:bedtime-http-client", "workbench"]
+# The HTTP client panel (`.http` / `.rest` files).
+http_client = ["dep:bedtime-http-client", "code"]
 # Image files.
 image = ["dep:bedtime-image", "workbench", "filesystem"]
 # Markdown, rendered.

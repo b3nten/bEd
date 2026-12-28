@@ -8,22 +8,25 @@ description = "An HTTP client panel: compose requests, send them and read the re
 
 [features]
 default = ["workbench"]
-# The HTTP client panel, with its requests saved in the workspace.
+# The HTTP client panel: `.http` files, visual & source editing, and responses.
 workbench = [
     "dep:bevy",
+    "dep:bedtime-code",
+    "dep:bedtime-document",
     "dep:bedtime-ui",
     "dep:bedtime-workbench",
     "dep:bedtime-persistence",
-    "dep:ron",
 ]
 
 [dependencies]
 ureq.workspace = true
 encoding_rs.workspace = true
+base64.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 bevy = { workspace = true, features = ["std"], optional = true }
+bedtime-code = { workspace = true, optional = true }
+bedtime-document = { workspace = true, optional = true }
 bedtime-ui = { workspace = true, optional = true, features = ["syntax", "image", "data"] }
 bedtime-workbench = { workspace = true, features = ["persistence"], optional = true }
 bedtime-persistence = { workspace = true, optional = true }
-ron = { version = "0.12.2", optional = true }

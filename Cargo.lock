@@ -904,12 +904,14 @@ dependencies = [
 name = "bedtime-http-client"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "bedtime-code",
+ "bedtime-document",
  "bedtime-persistence",
  "bedtime-ui",
  "bedtime-workbench",
  "bevy",
  "encoding_rs",
- "ron",
  "serde",
  "serde_json",
  "ureq",

@@ -330,10 +330,12 @@ fn git_panel(
                 .fill_height(),
         );
     });
-    let can_commit = session.accepts()
+    let can_commit = session.writable()
+        && session.queue.is_empty()
         && (amend || !message.trim().is_empty())
         && view.as_ref().is_some_and(|v| {
             !v.has_conflicts
+                && v.status.hidden_staged == 0
                 && match session.commit_mode {
                     CommitMode::Amend => {
                         v.status.head.is_some() && v.status.operation == RepositoryOperation::None
@@ -567,15 +569,33 @@ fn draw_header(
                 .muted(),
             );
         }
+        if view.status.hidden > 0 {
+            let warning = if view.status.hidden_staged > 0 {
+                format!(
+                    "{} staged paths can't be displayed (invalid UTF-8). Review and commit or unstage them in a terminal.",
+                    view.status.hidden_staged
+                )
+            } else {
+                format!(
+                    "{} paths hidden because their names aren't valid UTF-8.",
+                    view.status.hidden
+                )
+            };
+            ui.add(Text::new(warning).wrap().tone(Tone::Warning));
+        }
         if view.status.operation != RepositoryOperation::None {
             bedtime_ui::Row::new().wrap().show(ui, |ui| {
                 ui.add(Text::new(format!(
                     "{:?} in progress",
                     view.status.operation
                 )));
-                if view.status.operation != RepositoryOperation::Merge
-                    && ui.add_enabled(enabled, Button::new("Continue")).clicked()
-                {
+                // A merge can have an unchanged tree after resolving every
+                // conflict with ours. It still needs a two-parent commit.
+                let ready = session.writable()
+                    && session.queue.is_empty()
+                    && !view.has_conflicts
+                    && view.status.hidden_staged == 0;
+                if ui.add_enabled(ready, Button::new("Continue")).clicked() {
                     *action = Some(Action::Operation(Operation::Continue));
                 }
                 if ui
@@ -587,26 +607,50 @@ fn draw_header(
             });
         }
     }
-    if let Some(error) = session.error.clone() {
-        egui::ScrollArea::vertical()
-            .id_salt("git-error")
-            .max_height(110.0)
-            .show(ui, |ui| {
-                ui.add(Text::new(error).tone(Tone::Error));
-            });
-        bedtime_ui::Row::new().wrap().show(ui, |ui| {
-            for (label, operation) in session.remedies.clone() {
-                if ui.add_enabled(enabled, Button::new(label)).clicked() {
-                    *action = Some(Action::Operation(operation));
+    if let Some(feedback) = &session.feedback {
+        let mut dismiss = false;
+        match feedback {
+            Feedback::Output(output) => {
+                Section::new("Git output").show(ui, |ui| {
+                    show_log(ui, output);
+                    if ui.add(Button::new("Copy output")).clicked() {
+                        ui.ctx().copy_text(output.clone());
+                    }
+                });
+            }
+            Feedback::Failure { error, .. } | Feedback::ScanFailed(error) => {
+                ui.add(
+                    Text::new(&error.message)
+                        .tone(Tone::Error)
+                        .wrap()
+                        .selectable(),
+                );
+                if !error.output.is_empty() {
+                    show_log(ui, &error.output);
                 }
+                bedtime_ui::Row::new().wrap().show(ui, |ui| {
+                    if let Feedback::Failure { remedies, .. } = feedback {
+                        for (label, operation) in remedies {
+                            if ui.add_enabled(enabled, Button::new(*label)).clicked() {
+                                *action = Some(Action::Operation(operation.clone()));
+                            }
+                        }
+                    }
+                    dismiss = ui.add(Button::new("Dismiss")).clicked();
+                    if ui.add(Button::new("Copy error")).clicked() {
+                        ui.ctx().copy_text(error.to_string());
+                    }
+                    if host.open_terminal.is_some()
+                        && ui.add(Button::new("Open Git terminal")).clicked()
+                    {
+                        *action = Some(Action::Terminal);
+                    }
+                });
             }
-            if ui.add(Button::new("Dismiss")).clicked() {
-                session.dismiss();
-            }
-            if host.open_terminal.is_some() && ui.add(Button::new("Open Git terminal")).clicked() {
-                *action = Some(Action::Terminal);
-            }
-        });
+        }
+        if dismiss {
+            session.feedback = None;
+        }
     }
     if let Some(operation) = session.confirmation.clone() {
         let untracked = matches!(&operation, Operation::Discard { path, .. }
@@ -639,17 +683,23 @@ fn draw_header(
             }
         });
     }
-    if !session.output.is_empty() {
-        Section::new("Git output").show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("git-output")
-                .max_height(60.0)
-                .show(ui, |ui| {
-                    ui.add(Text::new(&session.output));
-                });
-        });
-    }
     ui.add(Separator::new());
+}
+
+/// Keep the diagnostic at the end of a hook's output in view. Very long
+/// logs are still copyable in full without laying them out every frame.
+fn show_log(ui: &mut egui::Ui, output: &str) {
+    let start = output.ceil_char_boundary(output.len().saturating_sub(8192));
+    egui::ScrollArea::vertical()
+        .id_salt("git-output")
+        .stick_to_bottom(true)
+        .max_height(ui.text_style_height(&egui::TextStyle::Body) * 5.0)
+        .show(ui, |ui| {
+            if start > 0 {
+                ui.add(Text::small("Showing the end only. Copy for the full log.").muted());
+            }
+            ui.add(Text::small(&output[start..]).wrap().selectable());
+        });
 }
 
 /// The panel's width from which two lanes sit side by side.
@@ -960,16 +1010,23 @@ fn stage_control(
 }
 
 /// Staging or unstaging a set of changes, by how staged it is.
-fn changes_operation(view: &RepositoryView, changes: &ChangeSet, stage: Staging) -> Operation {
-    let paths = changes
+fn changes_operation(view: &RepositoryView, changes: &ChangeSet, stage: Staging) -> Option<Action> {
+    // Don't save or restage an already-staged file just because another
+    // file in the same group has working changes.
+    let paths: Vec<_> = changes
         .iter()
-        .map(|index| view.status.entries[index].path.clone())
+        .map(|index| &view.status.entries[index])
+        .filter(|entry| stage == Staging::Staged || staging(entry) != Staging::Staged)
+        .map(|entry| entry.path.clone())
         .collect();
-    if stage == Staging::Staged {
+    if paths.is_empty() {
+        return None;
+    }
+    Some(Action::Operation(if stage == Staging::Staged {
         Operation::Unstage { paths }
     } else {
         Operation::Stage { paths }
-    }
+    }))
 }
 
 fn set_hint(stage: Staging) -> &'static str {
@@ -1061,8 +1118,7 @@ fn draw_row(
                         );
                     }
                     if used {
-                        *action =
-                            Some(Action::Operation(changes_operation(view, indices, *staged)));
+                        *action = changes_operation(view, indices, *staged);
                     }
                 }
                 Row::Directory {
@@ -1126,8 +1182,7 @@ fn draw_row(
                             set_hint(*staged),
                         );
                     if used {
-                        *action =
-                            Some(Action::Operation(changes_operation(view, changes, *staged)));
+                        *action = changes_operation(view, changes, *staged);
                     }
                 }
                 Row::File {

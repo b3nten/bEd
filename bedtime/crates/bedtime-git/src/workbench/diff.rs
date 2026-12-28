@@ -4,7 +4,7 @@
 //! the new, and each change has Stage, Unstage or Discard… above it, which
 //! apply exactly that change (`StageRange`, …): staging first checks that
 //! what's on disk is still what was compared. The comparison is read again
-//! after every Git scan.
+//! after relevant Git or working-file changes.
 use super::*;
 use bedtime_code::{
     ComparisonRequest, EditorComparison, EditorPanel,
@@ -45,7 +45,9 @@ pub struct DiffPanel {
     #[reflect(ignore)]
     loaded: Option<Result<Arc<Loaded>, String>>,
     #[reflect(ignore)]
-    task: Option<(u64, ManagedTask<Result<Loaded, String>>)>,
+    task: Option<(u64, ManagedTask<Result<Option<ReadResult>, String>>)>,
+    #[reflect(ignore)]
+    stamp: Option<Stamp>,
     #[reflect(ignore)]
     scan: u64,
     /// The staged text, for the staged side.
@@ -59,6 +61,34 @@ pub struct DiffPanel {
     confirm: Option<DiffRequest>,
     #[reflect(ignore)]
     error: Option<String>,
+}
+
+/// A cheap check on the worker before starting a new batch of Git processes.
+/// Porcelain alone can't distinguish two edits to an already dirty file.
+#[derive(PartialEq, Clone)]
+struct Stamp {
+    epoch: u64,
+    status: String,
+    modified: std::time::SystemTime,
+    length: u64,
+}
+
+struct ReadResult {
+    stamp: Option<Stamp>,
+    loaded: Loaded,
+}
+
+fn stamp(file: &Path, epoch: u64, status: String) -> Option<Stamp> {
+    let metadata = std::fs::symlink_metadata(file).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    Some(Stamp {
+        epoch,
+        status,
+        modified: metadata.modified().ok()?,
+        length: metadata.len(),
+    })
 }
 
 pub(super) struct Loaded {
@@ -215,16 +245,22 @@ fn diff_area(world: &mut World, origin: Entity) -> Result<Entity, String> {
 
 /// Read a diff, as a comparison over what's compared (the working file, or
 /// what's staged). Git's hunks are the changes until the text is edited.
-fn load(descriptor: Descriptor, identity: u64, cancel: &Cancellation) -> Result<Loaded, String> {
-    let Output::Diff(git) = git_job(
-        descriptor.root.clone(),
-        Operation::Diff {
+fn load(
+    workspace: &Path,
+    descriptor: Descriptor,
+    identity: u64,
+    cancel: &Cancellation,
+) -> Result<Loaded, String> {
+    let Output::Diff(git) = execute_with_cancel(
+        workspace,
+        &Operation::Diff {
             path: descriptor.path.clone(),
             side: descriptor.side,
         },
         cancel,
-        &AtomicBool::new(false),
-    )?
+        None,
+    )
+    .map_err(|error| error.to_string())?
     else {
         return Err("Git answered with something else".into());
     };
@@ -303,6 +339,9 @@ pub(super) fn update(world: &mut World, session: &mut GitSession) {
         {
             instance.title = title;
         }
+        let visible = world
+            .get::<PanelPresentation>(panel)
+            .is_none_or(|p| p.visible);
         // A finished read.
         let mut diff = world.get_mut::<DiffPanel>(panel).unwrap();
         let mut fresh = false;
@@ -310,32 +349,70 @@ pub(super) fn update(world: &mut World, session: &mut GitSession) {
             match task.try_recv() {
                 Ok(result) => {
                     diff.scan = scan;
-                    // The same changes as before keep their comparison: a new
-                    // identity would have the editor drop and rebuild its
-                    // inline rows, flickering after every scan.
-                    let unchanged = matches!(
-                        (&diff.loaded, &result),
-                        (Some(Ok(old)), Ok(new)) if old.git == new.git && old.exists == new.exists
-                    );
-                    if !unchanged {
-                        diff.loaded = Some(result.map(Arc::new));
-                        fresh = true;
+                    if let Some(result) = result.transpose() {
+                        diff.stamp = None;
+                        let result = result.map(|read| {
+                            diff.stamp = read.stamp;
+                            read.loaded
+                        });
+                        // The same changes as before keep their comparison: a new
+                        // identity would have the editor drop and rebuild its
+                        // inline rows, flickering after every scan.
+                        let unchanged = matches!(
+                            (&diff.loaded, &result),
+                            (Some(Ok(old)), Ok(new)) if old.git == new.git && old.exists == new.exists
+                        );
+                        if !unchanged {
+                            diff.loaded = Some(result.map(Arc::new));
+                            fresh = true;
+                        }
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => diff.task = Some((scan, task)),
                 Err(_) => diff.loaded = Some(Err("Reading the diff stopped".into())),
             }
         }
-        // A new scan: read it again.
+        // Hidden tabs catch up when revealed. Explicit refresh and mutations
+        // always change view_epoch; periodically recheck even identical stamps.
         let stale = diff.loaded.is_none() || diff.scan != session.scans;
-        if stale && diff.task.is_none() && session.scan.is_none() && session.pending.is_none() {
+        if stale
+            && visible
+            && diff.task.is_none()
+            && session.scan.is_none()
+            && session.pending.is_none()
+            && let Some(view) = &session.view
+        {
             let descriptor = diff.descriptor();
+            let workspace = session.root.clone();
+            let epoch = session.view_epoch;
+            let previous = diff.stamp.clone();
+            let status = view.status.snapshot.clone();
+            let root = view.status.root.clone();
             let scan = session.scans;
             let identity = scan.max(1) * 2 + u64::from(descriptor.side == DiffSide::Staged);
             let task = world.resource_mut::<ManagedWork>().spawn_task(
                 Some(panel),
                 "Read Git diff",
-                move |cancel| load(descriptor, identity, &cancel),
+                move |cancel| {
+                    let workspace = std::fs::canonicalize(workspace).map_err(|e| e.to_string())?;
+                    let path = Path::new(&descriptor.path);
+                    if descriptor.root != Path::new(&root)
+                        || !path
+                            .components()
+                            .all(|c| matches!(c, std::path::Component::Normal(_)))
+                        || !descriptor.root.join(path).starts_with(&workspace)
+                    {
+                        return Err("This file is outside the workspace".into());
+                    }
+                    let stamp = stamp(&descriptor.root.join(path), epoch, status);
+                    let unchanged =
+                        previous.is_some() && previous == stamp && !scan.is_multiple_of(15);
+                    if unchanged {
+                        return Ok(None);
+                    }
+                    let loaded = load(&workspace, descriptor, identity, &cancel)?;
+                    Ok(Some(ReadResult { stamp, loaded }))
+                },
             );
             let mut diff = world.get_mut::<DiffPanel>(panel).unwrap();
             match task {
@@ -730,6 +807,7 @@ impl Panel for DiffPanel {
                 let mut diff = world.get_mut::<DiffPanel>(panel).unwrap();
                 diff.staged = staged;
                 diff.loaded = None;
+                diff.stamp = None;
                 diff.task = None;
                 diff.shown = None;
                 diff.confirm = None;

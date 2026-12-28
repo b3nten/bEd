@@ -11,9 +11,7 @@ impl Plugin for WorkbenchUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::status::StatusActivity>()
             .init_resource::<crate::status::GlobalStatusItems>()
-            .init_resource::<crate::status::PanelStatusItems>()
-            .init_resource::<crate::status::StatusSource>()
-            .add_systems(Update, crate::status::follow_focus);
+            .init_resource::<crate::status::PanelStatusItems>();
     }
     fn finish(&self, app: &mut App) {
         assert!(

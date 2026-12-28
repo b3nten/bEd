@@ -414,163 +414,323 @@ fn json_is_indented_keeping_order_and_strings() {
     assert_eq!(pretty_json(b"42").unwrap(), "42");
 }
 
-// The panel.
+// `.http` file parsing, span edits, auth, environments, and cURL.
+
+mod http_file_tests {
+    use crate::http_file::{self, Auth, BodyKind, Environments, HttpFile};
+    use crate::{Field, Method, curl};
+
+    #[test]
+    fn parses_multi_request_http_file_with_vars_headers_comments_and_bodies() {
+        let src = "\
+@base = http://localhost:3000
+# @disabled_var = ignored
+
+### List users
+# A prose comment that must stay untouched
+GET {{base}}/users?limit=20 HTTP/1.1
+Accept: application/json
+# X-Debug: 1
+
+### Create user
+POST {{base}}/users
+Content-Type: application/json
+
+{\"name\": \"ada\"}
+";
+        let file = HttpFile::parse(src);
+        assert_eq!(file.variables.len(), 2);
+        assert!(file.variables[0].enabled);
+        assert_eq!(file.variables[0].name, "base");
+        assert_eq!(file.variables[0].value, "http://localhost:3000");
+        assert!(!file.variables[1].enabled);
+        assert_eq!(file.variables[1].name, "disabled_var");
+
+        assert_eq!(file.requests.len(), 2);
+
+        let r0 = &file.requests[0];
+        assert_eq!(r0.name, "List users");
+        assert_eq!(r0.method, Method::Get);
+        assert_eq!(r0.url, "{{base}}/users?limit=20");
+        assert_eq!(r0.http_version.as_deref(), Some("HTTP/1.1"));
+        assert_eq!(r0.headers.len(), 2);
+        assert!(r0.headers[0].enabled);
+        assert_eq!(r0.headers[0].name, "Accept");
+        assert_eq!(r0.headers[0].value, "application/json");
+        assert!(!r0.headers[1].enabled);
+        assert_eq!(r0.headers[1].name, "X-Debug");
+        assert_eq!(r0.headers[1].value, "1");
+        assert!(r0.body.is_empty());
+
+        let r1 = &file.requests[1];
+        assert_eq!(r1.name, "Create user");
+        assert_eq!(r1.method, Method::Post);
+        assert_eq!(r1.url, "{{base}}/users");
+        assert_eq!(r1.body, "{\"name\": \"ada\"}");
+
+        let resolved = file.resolve(0, &[]).unwrap();
+        assert_eq!(resolved.url, "http://localhost:3000/users?limit=20");
+        assert_eq!(
+            resolved.headers,
+            vec![("Accept".into(), "application/json".into())]
+        );
+    }
+
+    #[test]
+    fn single_request_without_separator_and_implicit_get() {
+        let src = "https://example.com/ping\nAccept: text/plain\n";
+        let file = HttpFile::parse(src);
+        assert_eq!(file.requests.len(), 1);
+        assert_eq!(file.requests[0].method, Method::Get);
+        assert_eq!(file.requests[0].url, "https://example.com/ping");
+        assert_eq!(file.requests[0].headers.len(), 1);
+
+        // Changing method inserts explicit method token cleanly.
+        let edited = http_file::edit_method(src, &file, 0, Method::Post).apply_to(src);
+        assert_eq!(edited, "POST https://example.com/ping\nAccept: text/plain\n");
+    }
+
+    #[test]
+    fn span_edits_preserve_comments_and_other_requests() {
+        let src = "\
+@host = https://api.test
+# top comment
+
+### First
+GET {{host}}/one
+# keep this comment
+Accept: application/json
+
+### Second
+POST {{host}}/two
+Content-Type: application/json
+
+{\"k\": 1}
+";
+        let file = HttpFile::parse(src);
+
+        // Toggle header off -> commented out, prose comment untouched.
+        let src = http_file::edit_header(&file, 0, 0, false, "Accept", "application/json")
+            .unwrap()
+            .apply_to(src);
+        assert!(src.contains("# keep this comment\n# Accept: application/json\n"));
+        assert!(src.contains("{\"k\": 1}"));
+
+        // Edit body of Second -> First untouched.
+        let file = HttpFile::parse(&src);
+        let src = http_file::edit_body(&src, &file, 1, "{\"k\": 2}").apply_to(&src);
+        assert!(src.contains("# top comment"));
+        assert!(src.contains("GET {{host}}/one"));
+        assert!(src.contains("{\"k\": 2}"));
+
+        // Clear body cleanly removes separator line too.
+        let file = HttpFile::parse(&src);
+        let src = http_file::edit_body(&src, &file, 1, "").apply_to(&src);
+        let file = HttpFile::parse(&src);
+        assert!(file.requests[1].body.is_empty());
+        assert!(file.requests[1].body_span.is_none());
+    }
+
+    #[test]
+    fn params_sync_preserves_template_vars_and_disabled_params() {
+        let src = "GET {{base}}/search?q={{term}}&page=1\nAccept: application/json\n";
+        let file = HttpFile::parse(src);
+        let mut params = file.requests[0].params();
+        assert_eq!(params.len(), 2);
+        assert_eq!(params[0].name, "q");
+        assert_eq!(params[0].value, "{{term}}");
+        // Disable `page=1` and add `limit=10`.
+        params[1].enabled = false;
+        params.push(Field::new("limit", "10"));
+
+        let edited = http_file::edit_params(src, &file, 0, &params).apply_to(src);
+        assert!(edited.contains("GET {{base}}/search?q={{term}}&limit=10\n"));
+        assert!(edited.contains("# &page=1\n"));
+        assert!(edited.contains("Accept: application/json\n"));
+
+        let reparsed = HttpFile::parse(&edited);
+        let back = reparsed.requests[0].params();
+        assert_eq!(back.len(), 3);
+        assert!(back[0].enabled && back[0].value == "{{term}}");
+        assert!(back[1].enabled && back[1].name == "limit");
+        assert!(!back[2].enabled && back[2].name == "page" && back[2].value == "1");
+    }
+
+    #[test]
+    fn request_at_offset_tracks_caret_in_source_mode() {
+        let src = "@a = 1\n\n### One\nGET /one\n\n### Two\nPOST /two\n";
+        let file = HttpFile::parse(src);
+        assert_eq!(file.request_at_offset(0), Some(0));
+        assert_eq!(file.request_at_offset(src.find("GET /one").unwrap()), Some(0));
+        assert_eq!(file.request_at_offset(src.find("POST /two").unwrap()), Some(1));
+    }
+
+    #[test]
+    fn auth_round_trips_bearer_and_basic_headers() {
+        let src = "GET https://example.com\nAuthorization: Bearer my-secret\n";
+        let file = HttpFile::parse(src);
+        assert_eq!(
+            Auth::from_headers(&file.requests[0].headers),
+            Auth::Bearer("my-secret".into())
+        );
+
+        let basic = Auth::Basic {
+            username: "ada".into(),
+            password: "p@ss:word".into(),
+        };
+        let val = basic.to_header_value().unwrap();
+        let src2 = http_file::upsert_header(src, &file, 0, "Authorization", &val).apply_to(src);
+        let file2 = HttpFile::parse(&src2);
+        assert_eq!(Auth::from_headers(&file2.requests[0].headers), basic);
+    }
+
+    #[test]
+    fn body_kind_detection() {
+        let f = HttpFile::parse("POST /x\nContent-Type: application/json; charset=utf-8\n\n{}");
+        assert_eq!(BodyKind::detect(&f.requests[0].headers, &f.requests[0].body), BodyKind::Json);
+        let f2 = HttpFile::parse("POST /x\n\n<root/>");
+        assert_eq!(BodyKind::detect(&f2.requests[0].headers, &f2.requests[0].body), BodyKind::Xml);
+    }
+
+    #[test]
+    fn environments_load_shared_and_private_with_override_precedence() {
+        let dir = std::env::temp_dir().join(format!("bed_http_env_{}", std::process::id()));
+        let sub = dir.join("api");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            dir.join("http-client.env.json"),
+            r#"{"local": {"base": "http://localhost:3000", "token": "shared"}, "prod": {"base": "https://prod.example"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("http-client.private.env.json"),
+            r#"{"local": {"token": "secret-private"}}"#,
+        )
+        .unwrap();
+
+        let envs = Environments::load(Some(&sub), Some(&dir));
+        assert_eq!(envs.names(), vec!["local", "prod"]);
+
+        let file = HttpFile::parse("@base = http://fallback\nGET {{base}}/me\nAuthorization: Bearer {{token}}\n");
+        let resolved = file.resolve(0, envs.variables(Some("local"))).unwrap();
+        assert_eq!(resolved.url, "http://localhost:3000/me");
+        assert_eq!(
+            resolved.headers,
+            vec![("Authorization".into(), "Bearer secret-private".into())]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_and_format_curl_commands() {
+        let cmd = r#"
+        $ curl -X POST 'https://api.example.com/users' \
+          -H 'Content-Type: application/json' \
+          -H "Authorization: Bearer tok123" \
+          --data-raw '{"name":"ada"}'
+        "#;
+        let parsed = curl::parse_curl(cmd).unwrap();
+        assert_eq!(parsed.method, Method::Post);
+        assert_eq!(parsed.url, "https://api.example.com/users");
+        assert_eq!(
+            parsed.headers,
+            vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("Authorization".into(), "Bearer tok123".into()),
+            ]
+        );
+        assert_eq!(parsed.body, r#"{"name":"ada"}"#);
+
+        // Plain URL is not parsed as curl.
+        assert!(curl::parse_curl("https://example.com/users").is_none());
+
+        // --json shorthand implies POST + json headers.
+        let j = curl::parse_curl("curl --json '{\"ok\":true}' https://example.com/j").unwrap();
+        assert_eq!(j.method, Method::Post);
+        assert!(j.headers.iter().any(|(n, v)| n == "Content-Type" && v == "application/json"));
+
+        // Export back to curl and re-parse.
+        let req = crate::Request {
+            method: Method::Patch,
+            url: "https://example.com/items/1".into(),
+            headers: vec![("X-Key".into(), "a'b".into())],
+            body: br#"{"x":1}"#.to_vec(),
+        };
+        let exported = curl::to_curl(&req);
+        let roundtrip = curl::parse_curl(&exported).unwrap();
+        assert_eq!(roundtrip.method, Method::Patch);
+        assert_eq!(roundtrip.url, "https://example.com/items/1");
+        assert_eq!(roundtrip.headers, vec![("X-Key".into(), "a'b".into())]);
+        assert_eq!(roundtrip.body, r#"{"x":1}"#);
+    }
+}
 
 #[cfg(feature = "workbench")]
 mod panel {
     use super::*;
     use crate::panel::tests::{TestIntent, intend, settle};
-    use bedtime_persistence::MemoryStore;
+    use bedtime_code::CodePlugin;
+    use bedtime_document::{MemorySource, TextBuffer};
     use bedtime_workbench::{
-        BedtimeWorldExt, ByteModel, DocumentHandle, DocumentStatus, EditOptions,
-        persistence::WorkbenchStore,
+        BedtimeWorldExt, DocumentId, DocumentReference, OpenOptions, Target, ViewerId,
+        WorkbenchCorePlugins,
     };
-    use bedtime_workbench::{InArea, WorkbenchCorePlugins};
     use bevy::prelude::*;
 
     fn app() -> App {
         let mut app = App::new();
-        app.add_plugins((WorkbenchCorePlugins, HttpClientPlugin));
+        app.add_plugins((WorkbenchCorePlugins, CodePlugin, HttpClientPlugin));
         app.update();
         app
     }
 
-    /// The workspace's requests document, once read.
-    fn requests(app: &mut App) -> DocumentHandle<HttpRequests> {
-        let handle = app
-            .world_mut()
-            .bedtime_mut()
-            .store_document::<HttpRequests, WorkbenchStore>(crate::requests::ENTRY, "HTTP Requests")
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while app
-            .world()
-            .bedtime()
-            .inspect_document(handle.id())
-            .unwrap()
-            .status
-            != DocumentStatus::Ready
-        {
-            assert!(Instant::now() < deadline);
-            app.update();
-        }
-        handle
-    }
-
-    /// Change the requests as `change` does to a copy of them.
-    fn edit_requests<T>(app: &mut App, change: impl FnOnce(&mut Collection) -> T) -> T {
-        let handle = requests(app);
-        let world = app.world_mut();
-        let old = world.bedtime().read_document(handle).unwrap().0.clone();
-        let mut new = old.clone();
-        let out = change(&mut new);
-        let revision = world
-            .bedtime()
-            .inspect_document(handle.id())
-            .unwrap()
-            .revision;
-        world
-            .bedtime_mut()
-            .edit_document_transaction(
-                handle,
-                revision,
-                crate::changes(&old, &new),
-                EditOptions::new("Test"),
-            )
-            .unwrap();
-        out
-    }
-
-    fn add(app: &mut App, request: SavedRequest) -> u64 {
-        edit_requests(app, |requests| requests.add(request))
-    }
-
-    /// A panel in a layout of its own.
-    fn panel(app: &mut App) -> Entity {
+    fn open_http(app: &mut App, content: &str) -> (Entity, DocumentId) {
         let world = app.world_mut();
         let layout = world.bedtime_mut().layouts_mut().create("Test").unwrap();
         let area = world.bedtime().layouts().destination_area(layout).unwrap();
-        world.spawn((HttpClientPanel::default(), InArea(area))).id()
-    }
-
-    fn sent(app: &mut App, id: u64) -> Entity {
-        let panel = panel(app);
-        intend(app, panel, TestIntent::Send(id));
-        panel
-    }
-
-    #[test]
-    fn the_changes_between_two_collections_make_one_the_other_and_undo() {
-        use bedtime_workbench::DocumentModel;
-        let mut old = Collection::default();
-        let a = old.add(SavedRequest {
-            name: "a".into(),
-            ..Default::default()
-        });
-        let b = old.add(SavedRequest {
-            name: "b".into(),
-            ..Default::default()
-        });
-        let mut new = old.clone();
-        new.remove(a);
-        new.get_mut(b).unwrap().url = "https://example.com".into();
-        new.duplicate(b);
-        new.add(SavedRequest::default());
-        new.variables = variables();
-
-        let mut document = HttpRequests(old.clone());
-        let mut inverses = Vec::new();
-        for change in crate::changes(&old, &new) {
-            inverses.push(document.apply(&change).unwrap());
-        }
-        assert_eq!(document.0, new);
-        for inverse in inverses.iter().rev() {
-            document.apply(inverse).unwrap();
-        }
-        assert_eq!(document.0, old);
-    }
-
-    #[test]
-    fn requests_round_trip_through_the_store() {
-        let store = MemoryStore::default();
-        let mut requests = HttpRequests::default();
-        requests.0.add(SavedRequest {
-            name: "Users".into(),
-            method: Method::Delete,
-            url: "{{base}}/users".into(),
-            headers: vec![Field::new("Accept", "application/json")],
-            ..Default::default()
-        });
-        requests.0.variables = variables();
-        let mut bytes = Vec::new();
-        requests.encode(&mut bytes).unwrap();
-        bedtime_persistence::StoreBackend::write(&store, crate::requests::ENTRY, &bytes).unwrap();
-        assert!(store.text("http_requests").unwrap().contains("Users"));
-        let read = HttpRequests::decode(&store.text(crate::requests::ENTRY).unwrap().into_bytes())
+        let source = MemorySource::new("test.http", TextBuffer::from(content));
+        let panel = world
+            .bedtime_mut()
+            .open_document(
+                source,
+                OpenOptions {
+                    target: Target::New,
+                    place: Some(bedtime_workbench::Placement::In(area)),
+                    viewer: Some(ViewerId::of::<HttpClientPanel>()),
+                    ..default()
+                },
+            )
             .unwrap();
-        assert_eq!(read, requests);
+        let doc_id = world
+            .get::<DocumentReference>(panel)
+            .unwrap()
+            .document();
+        app.update();
+        (panel, doc_id)
     }
 
     #[test]
-    fn sending_shows_the_response() {
-        let (address, received) = serve(vec![reply(
-            "200 OK",
-            &["Content-Type: application/json"],
-            br#"{"b":1,"a":2}"#,
-        )]);
+    fn sending_shows_the_response_and_tracks_history() {
+        let (address, received) = serve(vec![
+            reply(
+                "200 OK",
+                &["Content-Type: application/json"],
+                br#"{"b":1,"a":2}"#,
+            ),
+            reply(
+                "201 Created",
+                &["Content-Type: application/json"],
+                br#"{"b":2}"#,
+            ),
+        ]);
         let mut app = app();
-        edit_requests(&mut app, |requests| {
-            requests.variables = vec![Field::new("base", &address)];
-        });
-        let id = add(
+        let (panel, doc_id) = open_http(
             &mut app,
-            SavedRequest {
-                url: "{{base}}/items".into(),
-                params: vec![Field::new("q", "a b")],
-                ..Default::default()
-            },
+            &format!("@base = {address}\n\nGET {{{{base}}}}/items?q=a%20b\n"),
         );
-        sent(&mut app, id);
+
+        intend(&mut app, panel, TestIntent::Send(0));
         settle(&mut app);
 
         assert_eq!(
@@ -578,7 +738,7 @@ mod panel {
             "GET /items?q=a%20b HTTP/1.1"
         );
         let exchanges = app.world().resource::<Exchanges>();
-        let Some(Exchange::Done(Ok(got))) = exchanges.get(id) else {
+        let Some(Exchange::Done(Ok(got))) = exchanges.latest(doc_id, 0) else {
             panic!("no response");
         };
         assert_eq!(got.response.status, 200);
@@ -587,7 +747,6 @@ mod panel {
             got.pretty.as_ref().unwrap().text,
             "{\n  \"b\": 1,\n  \"a\": 2\n}"
         );
-        // And as a tree, keys in order.
         let Some(tree) = &got.tree else {
             panic!("no tree");
         };
@@ -598,6 +757,14 @@ mod panel {
             other => panic!("{other:?}"),
         };
         assert_eq!(keys, ["b", "a"]);
+
+        // Sending again pushes into response history.
+        intend(&mut app, panel, TestIntent::Send(0));
+        settle(&mut app);
+        let slot = app.world().resource::<Exchanges>().entry(doc_id, 0).unwrap();
+        assert_eq!(slot.history.len(), 2);
+        assert_eq!(slot.history[0].result.as_ref().unwrap().response.status, 201);
+        assert_eq!(slot.history[1].result.as_ref().unwrap().response.status, 200);
     }
 
     #[test]
@@ -608,17 +775,11 @@ mod panel {
             b"<p>Fran\xe7ais</p>",
         )]);
         let mut app = app();
-        let id = add(
-            &mut app,
-            SavedRequest {
-                url: address,
-                ..Default::default()
-            },
-        );
-        sent(&mut app, id);
+        let (panel, doc_id) = open_http(&mut app, &format!("GET {address}\n"));
+        intend(&mut app, panel, TestIntent::Send(0));
         settle(&mut app);
         let exchanges = app.world().resource::<Exchanges>();
-        let Some(Exchange::Done(Ok(got))) = exchanges.get(id) else {
+        let Some(Exchange::Done(Ok(got))) = exchanges.latest(doc_id, 0) else {
             panic!("no response");
         };
         assert_eq!(got.text.as_ref().unwrap().text, "<p>Français</p>");
@@ -635,30 +796,20 @@ mod panel {
 
     #[test]
     fn an_image_body_is_decoded_on_the_request_thread() {
-        // A 2 × 3 red PNG.
         const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x03\x08\x06\x00\x00\x00\xb9\xea\xde\x81\x00\x00\x00\x11\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x84\x19\x30\x18\x00\xa1\x79\x0b\xf5\x4d\xc4\x9a\x07\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
         let (address, _received) = serve(vec![reply("200 OK", &["Content-Type: image/png"], PNG)]);
         let mut app = app();
-        let id = add(
-            &mut app,
-            SavedRequest {
-                url: address,
-                ..Default::default()
-            },
-        );
-        sent(&mut app, id);
+        let (panel, doc_id) = open_http(&mut app, &format!("GET {address}\n"));
+        intend(&mut app, panel, TestIntent::Send(0));
         settle(&mut app);
         let exchanges = app.world().resource::<Exchanges>();
-        let Some(Exchange::Done(Ok(got))) = exchanges.get(id) else {
+        let Some(Exchange::Done(Ok(got))) = exchanges.latest(doc_id, 0) else {
             panic!("no response");
         };
         assert_eq!(got.content.kind, crate::content::Kind::Image);
         assert!(got.text.is_none());
         let Some(Ok(picture)) = &got.image else {
-            panic!(
-                "not decoded: {:?}",
-                got.image.as_ref().map(|r| r.as_ref().err())
-            );
+            panic!("not decoded");
         };
         assert_eq!(picture.size, [2, 3]);
         assert_eq!(&picture.frames[0].rgba[..4], &[255, 0, 0, 255]);
@@ -667,18 +818,12 @@ mod panel {
     #[test]
     fn an_unknown_variable_fails_without_sending() {
         let mut app = app();
-        let id = add(
-            &mut app,
-            SavedRequest {
-                url: "{{nowhere}}/x".into(),
-                ..Default::default()
-            },
-        );
-        sent(&mut app, id);
+        let (panel, doc_id) = open_http(&mut app, "GET {{nowhere}}/x\n");
+        intend(&mut app, panel, TestIntent::Send(0));
         settle(&mut app);
         let exchanges = app.world().resource::<Exchanges>();
         assert!(matches!(
-            exchanges.get(id),
+            exchanges.latest(doc_id, 0),
             Some(Exchange::Done(Err(Error::Invalid(why)))) if why == "Unknown variable {{nowhere}}"
         ));
     }
@@ -686,86 +831,82 @@ mod panel {
     #[test]
     fn cancelling_or_closing_the_panel_stops_a_request() {
         let mut app = app();
-        let id = add(
-            &mut app,
-            SavedRequest {
-                url: stall(),
-                ..Default::default()
-            },
-        );
-        let panel = sent(&mut app, id);
+        let (panel, doc_id) = open_http(&mut app, &format!("GET {}\n", stall()));
+        intend(&mut app, panel, TestIntent::Send(0));
         app.update();
-        intend(&mut app, panel, TestIntent::Cancel(id));
+        intend(&mut app, panel, TestIntent::Cancel(0));
         app.update();
         assert!(matches!(
-            app.world().resource::<Exchanges>().get(id),
+            app.world().resource::<Exchanges>().latest(doc_id, 0),
             Some(Exchange::Done(Err(Error::Cancelled)))
         ));
 
-        let id = add(
-            &mut app,
-            SavedRequest {
-                url: stall(),
-                ..Default::default()
-            },
-        );
-        let panel = sent(&mut app, id);
+        let (panel2, doc_id2) = open_http(&mut app, &format!("GET {}\n", stall()));
+        intend(&mut app, panel2, TestIntent::Send(0));
         app.update();
-        app.world_mut().despawn(panel);
+        app.world_mut().despawn(panel2);
         settle(&mut app);
         assert!(matches!(
-            app.world().resource::<Exchanges>().get(id),
+            app.world().resource::<Exchanges>().latest(doc_id2, 0),
             Some(Exchange::Done(Err(Error::Cancelled)))
         ));
     }
 
     #[test]
-    fn new_duplicate_and_delete_keep_the_selection_sensible() {
+    fn new_duplicate_and_delete_edit_the_http_text_and_undo_cleanly() {
         let mut app = app();
-        let panel = panel(&mut app);
-        let selected = |app: &App| app.world().get::<HttpClientPanel>(panel).unwrap().selected;
-        // Its requests, read.
-        requests(&mut app);
-        app.update();
-        intend(&mut app, panel, TestIntent::New);
-        app.update();
-        let first = selected(&app).unwrap();
-        intend(&mut app, panel, TestIntent::Duplicate(first));
-        app.update();
-        let copy = selected(&app).unwrap();
-        assert_ne!(copy, first);
-        intend(&mut app, panel, TestIntent::Delete(copy));
-        app.update();
-        assert_eq!(selected(&app), Some(first));
-        // Undone, the copy is back.
-        let handle = requests(&mut app);
-        app.world_mut()
-            .bedtime_mut()
-            .undo_document(handle.id())
-            .unwrap();
-        assert!(
-            app.world()
+        let (panel, doc_id) = open_http(&mut app, "### First\nGET https://example.com/a\n");
+        let read_file = |app: &App| {
+            let handle = app
+                .world()
+                .bedtime()
+                .cast_document::<TextBuffer>(doc_id)
+                .unwrap();
+            let text = app
+                .world()
                 .bedtime()
                 .read_document(handle)
                 .unwrap()
-                .0
-                .get(copy)
-                .is_some()
-        );
+                .to_string();
+            crate::http_file::HttpFile::parse(&text)
+        };
+
+        intend(&mut app, panel, TestIntent::NewRequest);
+        app.update();
+        assert_eq!(read_file(&app).requests.len(), 2);
+        assert_eq!(app.world().get::<HttpClientPanel>(panel).unwrap().selected, 1);
+
+        intend(&mut app, panel, TestIntent::Duplicate(0));
+        app.update();
+        assert_eq!(read_file(&app).requests.len(), 3);
+        assert_eq!(read_file(&app).requests[1].name, "First copy");
+
+        intend(&mut app, panel, TestIntent::Delete(1));
+        app.update();
+        assert_eq!(read_file(&app).requests.len(), 2);
+
+        // Undo restores the duplicated block on the shared TextBuffer.
         app.world_mut()
             .bedtime_mut()
-            .redo_document(handle.id())
+            .undo_document(doc_id)
             .unwrap();
-        let handle = requests(&mut app);
+        assert_eq!(read_file(&app).requests.len(), 3);
+        assert_eq!(read_file(&app).requests[1].name, "First copy");
+
+        // Redo removes it again.
+        app.world_mut()
+            .bedtime_mut()
+            .redo_document(doc_id)
+            .unwrap();
+        assert_eq!(read_file(&app).requests.len(), 2);
+
+        // DocumentReference stays attached.
         assert_eq!(
             app.world()
-                .bedtime()
-                .read_document(handle)
+                .get::<DocumentReference>(panel)
                 .unwrap()
-                .0
-                .requests
-                .len(),
-            1
+                .document(),
+            doc_id
         );
     }
 }

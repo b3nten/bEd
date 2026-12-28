@@ -43,7 +43,6 @@ pub enum Context {
 /// A reasoning summary: streamed while thinking, then committed.
 pub struct ReasoningRow {
     pub text: String,
-    pub expanded: bool,
     pub done: bool,
 }
 
@@ -52,11 +51,7 @@ pub struct ToolRow {
     pub name: String,
     pub arguments: Option<serde_json::Value>,
     pub result: Option<ToolResult>,
-    pub expanded: bool,
     pub reviewing: bool,
-    /// Cached Markdown rendering of the tool's expanded details (read
-    /// excerpts, write content, web pages, skill instructions).
-    pub view: Option<MarkdownView>,
 }
 
 impl ToolRow {
@@ -119,7 +114,6 @@ pub struct CompactionRow {
     pub automatic: bool,
     pub instructions: Option<String>,
     pub outcome: Option<CompactionOutcome>,
-    pub expanded: bool,
 }
 
 pub enum StatusState {
@@ -135,10 +129,9 @@ pub struct StatusRow {
 
 /// A worker's report, folded like reasoning with its own heading.
 pub struct WorkerReport {
+    pub initially_expanded: bool,
     pub label: String,
     pub body: String,
-    pub expanded: bool,
-    pub view: Option<MarkdownView>,
 }
 
 impl WorkerReport {
@@ -152,8 +145,7 @@ impl WorkerReport {
         Self {
             label,
             body: body.trim().to_owned(),
-            expanded,
-            view: None,
+            initially_expanded: expanded,
         }
     }
 }
@@ -173,7 +165,6 @@ pub enum Entry {
     },
     Assistant {
         text: String,
-        view: Option<MarkdownView>,
     },
     Subagent(WorkerReport),
     Reasoning(ReasoningRow),
@@ -228,7 +219,6 @@ impl Transcript {
         let index = *self.live_reasoning.get_or_insert_with(|| {
             self.entries.push(Entry::Reasoning(ReasoningRow {
                 text: String::new(),
-                expanded: false,
                 done: false,
             }));
             self.entries.len() - 1
@@ -312,18 +302,13 @@ impl Transcript {
                             if !body.is_empty() {
                                 self.entries.push(Entry::Assistant {
                                     text: body.to_owned(),
-                                    view: None,
                                 });
                             }
                         }
                         Part::Reasoning { text } => {
                             if !text.trim().is_empty() {
-                                let expanded = live.take().is_some_and(|row| row.expanded);
-                                self.entries.push(Entry::Reasoning(ReasoningRow {
-                                    text,
-                                    expanded,
-                                    done: true,
-                                }));
+                                self.entries
+                                    .push(Entry::Reasoning(ReasoningRow { text, done: true }));
                             }
                         }
                         Part::Signature { .. } => {}
@@ -336,9 +321,7 @@ impl Transcript {
                                 name: call.name,
                                 arguments: Some(call.arguments),
                                 result: None,
-                                expanded: false,
                                 reviewing,
-                                view: None,
                             }));
                         }
                         Part::ToolResult(result) => {
@@ -349,9 +332,7 @@ impl Transcript {
                                     name: result.tool.clone(),
                                     arguments: None,
                                     result: Some(result),
-                                    expanded: false,
                                     reviewing: false,
-                                    view: None,
                                 }));
                             }
                         }
@@ -395,7 +376,6 @@ impl Transcript {
         if let Some(Entry::Tool(tool)) = self.entries.get_mut(index) {
             tool.result = Some(result);
             tool.reviewing = false;
-            tool.view = None;
         }
     }
 
@@ -429,7 +409,6 @@ impl Transcript {
                         automatic,
                         instructions,
                         outcome: None,
-                        expanded: false,
                     }));
                 }
             }
@@ -444,7 +423,6 @@ impl Transcript {
                         automatic: false,
                         instructions: None,
                         outcome: Some(outcome),
-                        expanded: false,
                     }));
                 }
             }
@@ -499,9 +477,48 @@ pub enum ChatDialog {
     Rename { text: String },
 }
 
-/// Runtime state of a [`CelesteChatPanel`](crate::celeste::chat::CelesteChatPanel):
-/// the thread's transcript and options, the composer, and what the panel is
-/// showing on top of them.
+/// Runtime link from a chat panel to its thread, rebuilt after restore.
+#[derive(Component, Clone, Copy)]
+pub struct ChatLink(pub bevy::prelude::Entity);
+
+/// Markdown layout and folding are specific to a panel, not the transcript.
+#[derive(Default)]
+pub struct RowView {
+    pub expanded: bool,
+    pub markdown: Option<MarkdownView>,
+}
+
+/// Each panel keeps its own composer and navigation, even for the same thread.
+#[derive(Component, Default)]
+pub struct ChatView {
+    pub input: String,
+    pub attachments: Vec<PendingAttachment>,
+    pub attachment_error: Option<String>,
+    pub scroll_to_bottom: bool,
+    /// Last measured maximum vertical scroll offset of the transcript.
+    pub last_max_scroll: f32,
+    /// True when the user has scrolled meaningfully away from the bottom.
+    pub scrolled_up: bool,
+    /// Selected index in the inline `/` slash-command popup.
+    pub slash_selected: usize,
+    /// Per-burst expand/collapse overrides, keyed by the burst's first entry.
+    pub burst_overrides: HashMap<usize, bool>,
+    /// The transcript minimap's per-frame snapshot and pending scroll.
+    pub minimap: crate::celeste::timeline::MinimapState,
+    pub picker: Option<ModelPicker>,
+    pub workers_open: bool,
+    pub compact_open: bool,
+    pub compact_text: String,
+    pub dialog: Option<ChatDialog>,
+    pub intents: Vec<ChatIntent>,
+    /// Physical pixel size and scale of the panel's top halo shader band.
+    pub halo_band_px: bevy::math::UVec2,
+    pub halo_scale: f32,
+    pub snapshot: Option<u64>,
+    pub rows: HashMap<usize, RowView>,
+}
+
+/// One live session and transcript per open thread.
 #[derive(Component)]
 pub struct ChatState {
     pub thread_id: ThreadId,
@@ -522,52 +539,20 @@ pub struct ChatState {
     pub notice: Option<Notice>,
     pub pending_settings: usize,
     pub auto_approve_previous: Option<bool>,
-    pub input: String,
-    pub attachments: Vec<PendingAttachment>,
-    pub attachment_error: Option<String>,
-    /// The attach generation the panel is waiting for or attached with.
+    /// The current connection generation.
     pub token: u64,
     pub attach_requested: bool,
     pub attached: bool,
     pub attaching: bool,
     pub attach_error: Option<String>,
-    pub scroll_to_bottom: bool,
-    /// Last measured maximum vertical scroll offset of the transcript.
-    pub last_max_scroll: f32,
-    /// True when the user has scrolled meaningfully away from the bottom.
-    pub scrolled_up: bool,
-    /// Selected index in the inline `/` slash-command popup.
-    pub slash_selected: usize,
-    /// Per-burst expand/collapse overrides, keyed by the burst's first entry.
-    pub burst_overrides: HashMap<usize, bool>,
-    /// The transcript minimap's per-frame snapshot and pending scroll.
-    pub minimap: crate::celeste::timeline::MinimapState,
-    pub new_thread_pending: bool,
-    pub fork_pending: bool,
+    pub new_thread_pending: Option<bevy::prelude::Entity>,
+    pub fork_pending: Option<bevy::prelude::Entity>,
     pub deleting: bool,
-    pub picker: Option<ModelPicker>,
-    pub workers_open: bool,
-    pub worker_selected: usize,
-    pub compact_open: bool,
-    pub compact_text: String,
-    pub dialog: Option<ChatDialog>,
-    pub intents: Vec<ChatIntent>,
-    /// Physical pixel size and scale of the panel's top halo shader band.
-    pub halo_band_px: bevy::math::UVec2,
-    pub halo_scale: f32,
-    /// Whether a restored panel's saved fields have been copied in yet.
-    pub initialized: bool,
 }
 
 impl Default for ChatState {
     fn default() -> Self {
-        // Required components give a restored panel a default runtime state;
-        // it isn't initialized until sync_restored copies the saved panel's
-        // thread, session and title into it.
-        Self {
-            initialized: false,
-            ..Self::new(ThreadId::FIRST, None, String::new())
-        }
+        Self::new(ThreadId::FIRST, None, String::new())
     }
 }
 
@@ -592,42 +577,15 @@ impl ChatState {
             notice: None,
             pending_settings: 0,
             auto_approve_previous: None,
-            input: String::new(),
-            attachments: Vec::new(),
-            attachment_error: None,
             token: 0,
             attach_requested: false,
             attached: false,
             attaching: false,
             attach_error: None,
-            scroll_to_bottom: false,
-            last_max_scroll: 0.0,
-            scrolled_up: false,
-            slash_selected: 0,
-            burst_overrides: HashMap::new(),
-            minimap: crate::celeste::timeline::MinimapState::default(),
-            new_thread_pending: false,
-            fork_pending: false,
+            new_thread_pending: None,
+            fork_pending: None,
             deleting: false,
-            picker: None,
-            workers_open: false,
-            worker_selected: 0,
-            compact_open: false,
-            compact_text: String::new(),
-            dialog: None,
-            intents: Vec::new(),
-            halo_band_px: bevy::math::UVec2::new(640, 112),
-            halo_scale: 1.0,
-            initialized: true,
         }
-    }
-
-    /// A restored panel's saved fields, when its runtime state is fresh.
-    pub fn sync_from_panel(&mut self, thread_id: ThreadId, session_id: Option<u64>, title: String) {
-        self.thread_id = thread_id;
-        self.session_id = session_id;
-        self.title = title;
-        self.initialized = true;
     }
 
     pub fn error(&mut self, error: impl Into<String>) {
@@ -652,10 +610,6 @@ impl ChatState {
         self.session
             .as_ref()
             .is_some_and(|session| session.auto_approve)
-    }
-
-    pub fn model_label(&self) -> String {
-        models::label(&self.options.main_model())
     }
 
     pub fn worker_label(&self) -> String {
@@ -699,8 +653,6 @@ impl ChatState {
         }
         self.options = snapshot.options.clone();
         self.transcript.reset(snapshot.history.clone());
-        self.burst_overrides.clear();
-        self.minimap.clear();
         self.pending = snapshot.pending.clone();
         self.retryable = self.pending.is_empty() && snapshot.turn.retryable();
         if let Some(checkpoint) = snapshot.checkpoint() {
@@ -717,7 +669,6 @@ impl ChatState {
         self.waiting_for_subagents = false;
         self.pending_settings = 0;
         self.auto_approve_previous = None;
-        self.scroll_to_bottom = true;
         self.notice = if self.retryable {
             match snapshot.turn.last_outcome {
                 Some(TurnOutcome::Cancelled) => Some(Notice::Note("Turn cancelled · Retry".into())),
@@ -864,9 +815,6 @@ impl ChatState {
                 self.instances = instances;
                 self.running_subagents = running;
                 self.waiting_for_subagents = waiting;
-                self.worker_selected = self
-                    .worker_selected
-                    .min(self.instances.len().saturating_sub(1));
             }
             EventKind::TurnFinished { outcome, .. } => {
                 self.running = false;
@@ -1021,6 +969,7 @@ pub enum ChatIntent {
     Compact(String),
     RequestStatus,
     StopWorker(String),
+    InvalidTitle,
     OpenLink(String),
     OpenFile {
         path: std::path::PathBuf,
@@ -1428,18 +1377,6 @@ mod tests {
         assert_eq!(state.approvals.len(), 1);
         state.apply_server_event(ServerEvent::Settled(9));
         assert!(state.approvals.is_empty());
-    }
-
-    #[test]
-    fn default_state_waits_for_restored_panel_fields() {
-        let mut state = ChatState::default();
-        assert!(!state.initialized);
-        state.sync_from_panel(ThreadId(7), Some(3), "Restored".into());
-        assert!(state.initialized);
-        assert_eq!(state.thread_id, ThreadId(7));
-        assert_eq!(state.session_id, Some(3));
-        assert_eq!(state.title, "Restored");
-        assert!(ChatState::new(ThreadId(1), None, "New".into()).initialized);
     }
 
     #[test]

@@ -33,6 +33,10 @@ const HASH_WIDTH: f32 = 600.0;
 const LANE: f32 = 12.0;
 /// Files listed for one commit; the rest are counted.
 const MAX_FILES: usize = 400;
+/// Shown when a restored commit diff points outside the workspace.
+const OUTSIDE_WORKSPACE: &str = "This file is outside the workspace";
+/// Shown when the workspace can't be scoped for a history read.
+const HISTORY_OUTSIDE: &str = "Git history is limited to the workspace";
 
 /// The History panel.
 #[bedtime_ui::panel]
@@ -85,27 +89,10 @@ struct View {
     viewport: f32,
 }
 
-/// Run `work` with a flag that's raised when `cancel` is.
-fn cancellable<T: Send>(
-    cancel: &Cancellation,
-    work: impl FnOnce(&Arc<AtomicBool>) -> T + Send,
-) -> T {
-    let flag = Arc::new(AtomicBool::new(false));
-    std::thread::scope(|scope| {
-        let worker = scope.spawn(|| work(&flag));
-        while !worker.is_finished() {
-            if cancel.is_cancelled() {
-                flag.store(true, Ordering::Release);
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        worker.join().expect("the Git reader panicked")
-    })
-}
-
-/// The newest `count` commits, or `previous` and the page after it.
+/// The newest `count` commits, or `previous` and the page after it, scoped to
+/// the workspace.
 fn read(
-    root: &Path,
+    scope: &history::Scope,
     previous: Option<Arc<Loaded>>,
     count: usize,
     cancel: &Cancellation,
@@ -114,10 +101,9 @@ fn read(
         Some(previous) => (previous.commits.clone(), PAGE),
         None => (Vec::new(), count),
     };
-    let page = cancellable(cancel, |flag| {
-        history::log(root, commits.len(), limit, flag)
-    })
-    .map_err(|error| error.to_string())?;
+    let page = scope
+        .log(commits.len(), limit, cancel)
+        .map_err(|error| error.to_string())?;
     let complete = page.len() < limit;
     commits.extend(page);
     let (graph, lanes) = history::graph(&commits);
@@ -203,10 +189,15 @@ fn update_panel(
                 .as_ref()
                 .map_or(PAGE, |loaded| loaded.commits.len().max(PAGE));
             let root = session.root.clone();
+            let repository = PathBuf::from(&key.root);
             let task = world.resource_mut::<ManagedWork>().spawn_task(
                 Some(panel),
                 "Read Git history",
-                move |cancel| read(&root, previous, count, &cancel),
+                move |cancel| {
+                    let scope = history::Scope::within(&repository, &root)
+                        .ok_or_else(|| HISTORY_OUTSIDE.to_owned())?;
+                    read(&scope, previous, count, &cancel)
+                },
             );
             match task {
                 Ok(task) => view.task = Some((key.clone(), task)),
@@ -255,6 +246,12 @@ fn update_panel(
         .is_some_and(|(hash, _)| *hash == commit.hash);
     if !shown && !reading {
         let root = session.root.clone();
+        let repository = key.map(|key| PathBuf::from(&key.root)).or_else(|| {
+            session
+                .view
+                .as_ref()
+                .map(|view| PathBuf::from(&view.status.root))
+        });
         let hash = commit.hash.clone();
         let parent = commit.parents.first().cloned();
         let task =
@@ -263,10 +260,14 @@ fn update_panel(
                 .spawn_task(Some(panel), "Read Git commit", {
                     let hash = hash.clone();
                     move |cancel| {
-                        cancellable(&cancel, |flag| {
-                            history::detail(&root, &hash, parent.as_deref(), flag)
-                        })
-                        .map_err(|error| error.to_string())
+                        let repository = repository
+                            .as_deref()
+                            .ok_or_else(|| HISTORY_OUTSIDE.to_owned())?;
+                        let scope = history::Scope::within(repository, &root)
+                            .ok_or_else(|| HISTORY_OUTSIDE.to_owned())?;
+                        scope
+                            .detail(&hash, parent.as_deref(), &cancel)
+                            .map_err(|error| error.to_string())
                     }
                 });
         match task {
@@ -968,8 +969,13 @@ fn history_panel(
         },
         (_, Some(loaded)) if loaded.commits.is_empty() => {
             says(ui, &|ui| {
-                ui.add(Text::new("No commits yet"));
-                ui.add(Text::new("The first commit will show here.").muted());
+                if status.as_ref().is_some_and(|status| !status.writable) {
+                    ui.add(Text::new("No commits in this folder"));
+                    ui.add(Text::new("History is limited to the workspace.").muted());
+                } else {
+                    ui.add(Text::new("No commits yet"));
+                    ui.add(Text::new("The first commit will show here.").muted());
+                }
             });
         }
         (_, Some(loaded)) => {
@@ -1081,7 +1087,11 @@ impl CommitDiffPanel {
     }
 
     fn title(&self) -> String {
-        format!("{} ({})", self.name(), history::short(&self.commit))
+        if self.shown.as_ref().is_some_and(|shown| shown.is_ok()) {
+            format!("{} ({})", self.name(), history::short(&self.commit))
+        } else {
+            format!("Commit Changes ({})", history::short(&self.commit))
+        }
     }
 
     fn same(&self, other: &Self) -> bool {
@@ -1184,11 +1194,23 @@ fn open_diff(
 }
 
 fn read_sides(diff: &FileRequest, cancel: &Cancellation) -> Result<Sides, String> {
+    // A restored diff can exist without a GitSession. Resolve from the
+    // current workspace, never from a persisted panel path.
+    let scope =
+        history::Scope::resolve(&diff.workspace, cancel).map_err(|error| error.to_string())?;
+    if !scope.matches_repository(&diff.root)
+        || !scope.contains(&diff.path)
+        || diff
+            .old_path
+            .as_deref()
+            .is_some_and(|old| !scope.contains(old))
+    {
+        return Err(OUTSIDE_WORKSPACE.into());
+    }
     let read = |commit: &str, path: &str| {
-        cancellable(cancel, |flag| {
-            history::file_at(&diff.root, commit, path, flag)
-        })
-        .map_err(|error| error.to_string())
+        scope
+            .file_at(commit, path, cancel)
+            .map_err(|error| error.to_string())
     };
     let old = match (&diff.parent, diff.added) {
         (Some(parent), false) => read(parent, diff.old_path.as_deref().unwrap_or(&diff.path))?,
@@ -1210,6 +1232,7 @@ fn read_sides(diff: &FileRequest, cancel: &Cancellation) -> Result<Sides, String
 /// What a read needs of its panel.
 struct FileRequest {
     root: PathBuf,
+    workspace: PathBuf,
     commit: String,
     parent: Option<String>,
     path: String,
@@ -1226,28 +1249,69 @@ pub(super) fn update_diffs(world: &mut World) {
     {
         return;
     }
+    let Some(root) = world.get_resource::<Root>() else {
+        return;
+    };
+    let workspace = root.0.clone();
     let panels: Vec<Entity> = world
         .query_filtered::<Entity, With<CommitDiffPanel>>()
         .iter(world)
         .collect();
     for panel in panels {
-        let diff = world.get::<CommitDiffPanel>(panel).unwrap();
-        let title = diff.title();
-        let (name, identity) = (diff.name().to_owned(), diff.identity());
-        let request = (diff.shown.is_none() && diff.task.is_none()).then(|| FileRequest {
-            root: diff.root.clone(),
-            commit: diff.commit.clone(),
-            parent: diff.parent.clone(),
-            path: diff.path.clone(),
-            old_path: diff.old_path.clone(),
-            added: diff.added,
-            deleted: diff.deleted,
-        });
-        if let Some(mut instance) = world.get_mut::<PanelInstance>(panel)
-            && instance.title != title
+        let mut completed = None;
         {
-            instance.title = title;
+            let mut diff = world.get_mut::<CommitDiffPanel>(panel).unwrap();
+            if let Some(task) = diff.task.take() {
+                match task.try_recv() {
+                    Ok(sides) => completed = Some(sides),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => diff.task = Some(task),
+                    Err(_) => completed = Some(Err("Reading the file stopped".into())),
+                }
+            }
         }
+        if let Some(sides) = completed {
+            let (name, identity) = {
+                let diff = world.get::<CommitDiffPanel>(panel).unwrap();
+                (diff.name().to_owned(), diff.identity())
+            };
+            let shown = match sides {
+                Ok(Some((old, new))) => world
+                    .bedtime_mut()
+                    .load_document::<TextBuffer>(Committed(MemorySource::new(name, new)))
+                    .map_err(|error| error.to_string())
+                    .map(|document| {
+                        world.entity_mut(panel).insert((
+                            DocumentReference::new(document.id()),
+                            EditorComparison {
+                                comparison: Comparison::new(identity, old),
+                                actions: Vec::new(),
+                            },
+                        ));
+                        true
+                    }),
+                Ok(None) => Ok(false),
+                Err(error) => Err(error),
+            };
+            let mut diff = world.get_mut::<CommitDiffPanel>(panel).unwrap();
+            if matches!(&shown, Err(message) if message == OUTSIDE_WORKSPACE) {
+                diff.path.clear();
+                diff.old_path = None;
+            }
+            diff.shown = Some(shown);
+        }
+        let request = {
+            let diff = world.get::<CommitDiffPanel>(panel).unwrap();
+            (diff.shown.is_none() && diff.task.is_none()).then(|| FileRequest {
+                root: diff.root.clone(),
+                workspace: workspace.clone(),
+                commit: diff.commit.clone(),
+                parent: diff.parent.clone(),
+                path: diff.path.clone(),
+                old_path: diff.old_path.clone(),
+                added: diff.added,
+                deleted: diff.deleted,
+            })
+        };
         if let Some(request) = request {
             let task = world.resource_mut::<ManagedWork>().spawn_task(
                 Some(panel),
@@ -1259,39 +1323,13 @@ pub(super) fn update_diffs(world: &mut World) {
                 Ok(task) => diff.task = Some(task),
                 Err(error) => diff.shown = Some(Err(error)),
             }
-            continue;
         }
-        let mut diff = world.get_mut::<CommitDiffPanel>(panel).unwrap();
-        let Some(task) = diff.task.take() else {
-            continue;
-        };
-        let sides = match task.try_recv() {
-            Ok(sides) => sides,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                diff.task = Some(task);
-                continue;
-            }
-            Err(_) => Err("Reading the file stopped".into()),
-        };
-        let shown = match sides {
-            Ok(Some((old, new))) => world
-                .bedtime_mut()
-                .load_document::<TextBuffer>(Committed(MemorySource::new(name, new)))
-                .map_err(|error| error.to_string())
-                .map(|document| {
-                    world.entity_mut(panel).insert((
-                        DocumentReference::new(document.id()),
-                        EditorComparison {
-                            comparison: Comparison::new(identity, old),
-                            actions: Vec::new(),
-                        },
-                    ));
-                    true
-                }),
-            Ok(None) => Ok(false),
-            Err(error) => Err(error),
-        };
-        world.get_mut::<CommitDiffPanel>(panel).unwrap().shown = Some(shown);
+        let title = world.get::<CommitDiffPanel>(panel).unwrap().title();
+        if let Some(mut instance) = world.get_mut::<PanelInstance>(panel)
+            && instance.title != title
+        {
+            instance.title = title;
+        }
     }
 }
 
@@ -1299,18 +1337,21 @@ impl Panel for CommitDiffPanel {
     const LABEL: &'static str = "Commit Changes";
 
     fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
-        let Some(diff) = world.get::<CommitDiffPanel>(panel) else {
+        let Some((shown, path, short)) = world.get::<CommitDiffPanel>(panel).map(|diff| {
+            let shown = diff.shown.clone();
+            let path = matches!(shown.as_ref(), Some(Ok(_))).then(|| diff.path.clone());
+            (shown, path, history::short(&diff.commit).to_owned())
+        }) else {
             return;
         };
-        let shown = diff.shown.clone();
         let comparing = matches!(shown, Some(Ok(true)));
         let mut change = None;
         let margin = egui::Margin::symmetric(12, 6);
         egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             bedtime_ui::Row::new().show(ui, |ui| {
-                ui.add(Text::new(&diff.path).strong());
+                ui.add(Text::new(path.as_deref().unwrap_or("Commit Changes")).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(Text::new(history::short(&diff.commit)).muted());
+                    ui.add(Text::new(&short).muted());
                     if comparing {
                         change = super::diff::change_buttons(ui);
                     }
@@ -1338,7 +1379,7 @@ impl Panel for CommitDiffPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{age, reflow};
+    use super::{CommitDiffPanel, OUTSIDE_WORKSPACE, age, reflow};
 
     #[test]
     fn prose_is_unwrapped_and_lists_are_kept() {
@@ -1361,5 +1402,19 @@ mod tests {
         assert_eq!(ago(21 * 86400), "3w");
         assert_eq!(ago(120 * 86400), "4mo");
         assert_eq!(ago(800 * 86400), "2y");
+    }
+
+    #[test]
+    fn commit_diff_titles_hide_paths_until_loaded() {
+        let mut diff = CommitDiffPanel {
+            path: "outside/secret.txt".into(),
+            commit: "abc1234".into(),
+            ..Default::default()
+        };
+        assert_eq!(diff.title(), "Commit Changes (abc1234)");
+        diff.shown = Some(Ok(true));
+        assert_eq!(diff.title(), "secret.txt (abc1234)");
+        diff.shown = Some(Err(OUTSIDE_WORKSPACE.into()));
+        assert_eq!(diff.title(), "Commit Changes (abc1234)");
     }
 }

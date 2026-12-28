@@ -1,5 +1,5 @@
 //! The chat panel: one Celeste thread, shown. Its saved fields name the
-//! thread; everything live (transcript, composer, dialogs) is [`ChatState`].
+//! thread; the panel owns a [`ChatView`] and shares a [`ChatState`].
 //! Drawing lends that state to a read-only system and queues [`ChatIntent`]s,
 //! applied in the update system.
 use std::path::{Path, PathBuf};
@@ -13,14 +13,15 @@ use crate::celeste::models::{
 };
 use crate::celeste::shader::{self, HaloTarget};
 use crate::celeste::state::{
-    ChatDialog, ChatIntent, ChatState, CompactionRow, Entry, Notice, ReasoningRow, StatusRow,
-    StatusState, ToolRow, WorkerReport, hidden_tool, one_line, tool_action,
+    ChatDialog, ChatIntent, ChatLink, ChatState, ChatView, CompactionRow, Entry, Notice,
+    ReasoningRow, RowView, StatusRow, StatusState, ToolRow, WorkerReport, hidden_tool, one_line,
+    tool_action,
 };
 use crate::celeste::timeline::{self, MarkerKind, MinimapMarker, TranscriptSegment, WorkBurst};
 use crate::celeste::worker::{CelesteConnection, LiveCommand, Request, ServerStatus};
 use bedtime::ui::{
-    BuiltinIcon, Button, Card, Column, Floating, MenuItem, Row, Space, Spinner, Submenu,
-    Text, TextArea, TextField, TextRole, Tip as _, Tone, UiContext, UiFrame, ViewUi, draw, egui,
+    BuiltinIcon, Button, Card, Column, Floating, MenuItem, Row, Space, Spinner, Submenu, Text,
+    TextArea, TextField, TextRole, Tip as _, Tone, UiContext, UiFrame, ViewUi, draw, egui,
     markdown::{MarkdownStyle, MarkdownView},
     theme,
 };
@@ -41,7 +42,7 @@ use celeste_client::{Approval, CancelScope, ThreadId};
 #[reflect(Component, Default)]
 #[reflect(Persist)]
 #[require(
-    ChatState,
+    ChatView,
     ActionHandler<bedtime::workbench::New> = ActionHandler::new(Handler::new(new_chat_action)),
     ActionHandler<StopTurn> = ActionHandler::new(Handler::new(stop_action)),
     ActionHandler<Reconnect> = ActionHandler::new(Handler::new(reconnect_action)),
@@ -85,7 +86,7 @@ fn push_intent(
 ) -> ActionResult {
     let panel = invocation.entity.ok_or("No focused chat panel")?;
     let mut state = world
-        .get_mut::<ChatState>(panel)
+        .get_mut::<ChatView>(panel)
         .ok_or("Target is not a Celeste chat panel")?;
     state.intents.push(intent);
     Ok(())
@@ -106,7 +107,8 @@ fn reconnect_action(world: &mut World, invocation: ActionInvocation) -> ActionRe
 fn toggle_approval_action(world: &mut World, invocation: ActionInvocation) -> ActionResult {
     let panel = invocation.entity.ok_or("No focused chat panel")?;
     let enabled = !world
-        .get::<ChatState>(panel)
+        .get::<ChatLink>(panel)
+        .and_then(|link| world.get::<ChatState>(link.0))
         .is_some_and(ChatState::auto_approve);
     push_intent(world, invocation, ChatIntent::SetAutoApprove(enabled))
 }
@@ -115,24 +117,13 @@ impl Panel for CelesteChatPanel {
     const LABEL: &'static str = "Chat";
 
     fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>, panel: Entity) {
-        let Some(state) = world
-            .get_mut::<ChatState>(panel)
-            .map(|mut state| std::mem::take(&mut *state))
-        else {
-            return;
-        };
-        draw::with_lent(
+        draw::with_view(
             ui,
             world,
             context,
             panel,
-            state,
+            |view: &mut ChatView| view,
             draw_chat,
-            |world, state| {
-                if let Some(mut slot) = world.get_mut::<ChatState>(panel) {
-                    *slot = state;
-                }
-            },
         );
     }
 }
@@ -142,16 +133,20 @@ fn draw_chat(
     ViewUi {
         ui,
         entity: panel,
-        view: state,
+        view: local,
         context,
-    }: ViewUi<ChatState>,
-    panels: Query<&CelesteChatPanel>,
+    }: ViewUi<ChatView>,
+    panels: Query<(&CelesteChatPanel, &ChatLink)>,
+    threads: Query<&ChatState>,
     presentations: Query<&bedtime::workbench::PanelPresentation>,
     halos: Query<&HaloTarget>,
     connection: Option<Res<CelesteConnection>>,
     root: Option<Res<Root>>,
 ) {
-    let Ok(saved) = panels.get(panel) else {
+    let Ok((saved, link)) = panels.get(panel) else {
+        return;
+    };
+    let Ok(state) = threads.get(link.0) else {
         return;
     };
     let cwd = root.map(|root| root.0.clone()).unwrap_or_default();
@@ -211,17 +206,17 @@ fn draw_chat(
             bedtime::workbench::PanelFactoryPayload::reserve_for_content(ui.ctx());
         }
         if !images.is_empty() {
-            state.intents.push(ChatIntent::AttachPaths(images));
+            local.intents.push(ChatIntent::AttachPaths(images));
         }
     }
 
     let scale = ui.ctx().pixels_per_point();
     let band_h = (panel_rect.height() * shader::HALO_HEIGHT_FRACTION).max(32.0);
-    state.halo_band_px = UVec2::new(
+    local.halo_band_px = UVec2::new(
         (panel_rect.width() * scale).ceil().max(64.0) as u32,
         (band_h * scale).ceil().max(32.0) as u32,
     );
-    state.halo_scale = scale;
+    local.halo_scale = scale;
 
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -230,7 +225,7 @@ fn draw_chat(
                 .show_separator_line(false)
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 8)))
                 .show(ui, |ui| {
-                    draw_composer(ui, &context, panel, state, pointer_in_panel, &server);
+                    draw_composer(ui, &context, panel, state, local, pointer_in_panel, &server);
                 });
 
             egui::CentralPanel::default()
@@ -240,13 +235,13 @@ fn draw_chat(
                         shader::paint_halo_texture(ui, panel_rect, target);
                     }
                     let focused = presentations.get(panel).is_ok_and(|p| p.focused);
-                    draw_transcript(ui, &context, panel, state, &server, &cwd, focused);
+                    draw_transcript(ui, &context, panel, state, local, &server, &cwd, focused);
                 });
         });
 
     {
         let mut frame = context.frame(ui);
-        draw_bar(&mut frame, panel, state, saved, panel_rect);
+        draw_bar(&mut frame, panel, state, local, saved, panel_rect);
     }
 
     if dragging {
@@ -277,10 +272,10 @@ fn draw_chat(
             theme::color(palette.text),
         );
     }
-    if state.workers_open {
-        draw_workers_modal(ui, panel, state);
+    if local.workers_open {
+        draw_workers_modal(ui, panel, state, local);
     } else {
-        draw_picker(ui, &context, panel, state, catalog, catalog_version);
+        draw_picker(ui, &context, panel, state, local, catalog, catalog_version);
     }
 }
 
@@ -289,7 +284,8 @@ fn draw_chat(
 fn draw_bar(
     frame: &mut UiFrame<'_>,
     panel: Entity,
-    state: &mut ChatState,
+    state: &ChatState,
+    local: &mut ChatView,
     saved: &CelesteChatPanel,
     rect: egui::Rect,
 ) {
@@ -326,7 +322,7 @@ fn draw_bar(
             f.ui.add(Button::icon_only(BuiltinIcon::Bot, "Model").ghost());
         (&model_button).tip(model_tip);
         if model_button.clicked() {
-            state.intents.push(ChatIntent::OpenModelPicker);
+            local.intents.push(ChatIntent::OpenModelPicker);
         }
 
         // Worker: opens the searchable worker picker directly.
@@ -347,7 +343,7 @@ fn draw_bar(
         );
         (&worker_button).tip(worker_tip);
         if worker_button.clicked() {
-            state.intents.push(ChatIntent::OpenWorkerPicker);
+            local.intents.push(ChatIntent::OpenWorkerPicker);
         }
 
         // Workers, while there are any.
@@ -363,10 +359,10 @@ fn draw_bar(
                 format!("{} idle", state.instances.len())
             };
             let workers =
-                f.ui.add(Button::new(text).ghost().selected(state.workers_open));
+                f.ui.add(Button::new(text).ghost().selected(local.workers_open));
             (&workers).tip("Show workers");
             if workers.clicked() {
-                state.workers_open = !state.workers_open;
+                local.workers_open = !local.workers_open;
             }
         }
 
@@ -379,7 +375,7 @@ fn draw_bar(
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
                 Submenu::new("Threads").show(ui, |ui| {
-                    draw_thread_menu(ui, state, &title);
+                    draw_thread_menu(ui, state, local, &title);
                 });
                 let auto = state.auto_approve();
                 let auto_item = ui.add_enabled(
@@ -392,25 +388,25 @@ fn draw_bar(
                     "Auto-approve tools: off"
                 });
                 if auto_item.clicked() {
-                    state.intents.push(ChatIntent::SetAutoApprove(!auto));
+                    local.intents.push(ChatIntent::SetAutoApprove(!auto));
                 }
                 ui.separator();
                 if ui.add(MenuItem::new("Compact…")).clicked() {
-                    state.compact_text.clear();
-                    state.compact_open = true;
+                    local.compact_text.clear();
+                    local.compact_open = true;
                 }
                 if ui.add(MenuItem::new("Status")).clicked() {
-                    state.intents.push(ChatIntent::RequestStatus);
+                    local.intents.push(ChatIntent::RequestStatus);
                 }
                 if ui.add(MenuItem::new("Workers")).clicked() {
-                    state.workers_open = true;
+                    local.workers_open = true;
                 }
                 if ui.add(MenuItem::new("Reconnect")).clicked() {
-                    state.intents.push(ChatIntent::Reconnect);
+                    local.intents.push(ChatIntent::Reconnect);
                 }
                 ui.separator();
                 if ui.add(MenuItem::new("Delete thread").danger()).clicked() {
-                    state.intents.push(ChatIntent::DeleteThread);
+                    local.intents.push(ChatIntent::DeleteThread);
                 }
             });
 
@@ -441,14 +437,14 @@ fn draw_bar(
             };
             (&click).tip(tip);
             if click.clicked() {
-                state.compact_text.clear();
-                state.compact_open = !state.compact_open;
+                local.compact_text.clear();
+                local.compact_open = !local.compact_open;
             }
         }
     });
 }
 
-fn draw_thread_menu(ui: &mut egui::Ui, state: &mut ChatState, title: &str) {
+fn draw_thread_menu(ui: &mut egui::Ui, state: &ChatState, local: &mut ChatView, title: &str) {
     let current = state.thread_id;
     let main = state.main_thread();
     let threads = state.threads.clone();
@@ -470,7 +466,7 @@ fn draw_thread_menu(ui: &mut egui::Ui, state: &mut ChatState, title: &str) {
             .clicked()
             && thread.id != current
         {
-            state.intents.push(ChatIntent::OpenThread(thread.id));
+            local.intents.push(ChatIntent::OpenThread(thread.id));
             close = true;
         }
     }
@@ -478,30 +474,30 @@ fn draw_thread_menu(ui: &mut egui::Ui, state: &mut ChatState, title: &str) {
         ui.separator();
     }
     if ui.add(MenuItem::new("New thread")).clicked() {
-        state.intents.push(ChatIntent::NewThread);
+        local.intents.push(ChatIntent::NewThread);
         close = true;
     }
     if ui.add(MenuItem::new("Fork thread")).clicked() {
-        state.intents.push(ChatIntent::Fork);
+        local.intents.push(ChatIntent::Fork);
         close = true;
     }
     if ui.add(MenuItem::new("Rename…")).clicked() {
-        state.dialog = Some(ChatDialog::Rename {
+        local.dialog = Some(ChatDialog::Rename {
             text: title.to_owned(),
         });
         close = true;
     }
     if Some(current) != main && ui.add(MenuItem::new("Make main thread")).clicked() {
-        state.intents.push(ChatIntent::PromoteThread);
+        local.intents.push(ChatIntent::PromoteThread);
         close = true;
     }
     if ui.add(MenuItem::new("Refresh threads")).clicked() {
-        state.intents.push(ChatIntent::RefreshThreads);
+        local.intents.push(ChatIntent::RefreshThreads);
         close = true;
     }
     ui.separator();
     if ui.add(MenuItem::new("Sessions")).clicked() {
-        state.intents.push(ChatIntent::OpenSessions);
+        local.intents.push(ChatIntent::OpenSessions);
         close = true;
     }
     if close {
@@ -514,14 +510,15 @@ fn draw_composer(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     panel: Entity,
-    state: &mut ChatState,
+    state: &ChatState,
+    local: &mut ChatView,
     pointer_in_panel: bool,
     _server: &ServerStatus,
 ) {
     // Docked inline trays directly above the composer deck (no modals).
-    draw_approval_tray(ui, panel, state);
-    draw_compact_tray(ui, panel, state);
-    draw_dialog_tray(ui, panel, state);
+    draw_approval_tray(ui, panel, state, local);
+    draw_compact_tray(ui, panel, local);
+    draw_dialog_tray(ui, panel, local);
 
     if !state.pending.is_empty() {
         let pending_items = state.pending.clone();
@@ -534,7 +531,7 @@ fn draw_composer(
                         );
                         (&remove).tip("Drop this message");
                         if remove.clicked() {
-                            state.intents.push(ChatIntent::DropQueued(pending.id));
+                            local.intents.push(ChatIntent::DropQueued(pending.id));
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             let kind = match pending.kind {
@@ -555,7 +552,7 @@ fn draw_composer(
         ui.add_space(Space::Xs.px(ui));
     }
 
-    let picker_open = state.picker.is_some() || state.workers_open;
+    let picker_open = local.picker.is_some() || local.workers_open;
     let input_id = egui::Id::new((panel, "celeste-prompt-input"));
     let has_focus = ui.memory(|memory| memory.has_focus(input_id));
     let paste_image = ui.input(|input| {
@@ -569,11 +566,11 @@ fn draw_composer(
             && (has_focus || (pointer_in_panel && !ui.ctx().egui_wants_keyboard_input()))
     });
     if paste_image && !picker_open {
-        state.intents.push(ChatIntent::PasteClipboardImage);
+        local.intents.push(ChatIntent::PasteClipboardImage);
     }
 
     let slash_query = (!picker_open)
-        .then(|| commands::active_query(&state.input).map(str::to_owned))
+        .then(|| commands::active_query(&local.input).map(str::to_owned))
         .flatten();
     let slash_matches = slash_query
         .as_deref()
@@ -585,18 +582,18 @@ fn draw_composer(
     if slash_open && has_focus {
         ui.input_mut(|input| {
             if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
-                state.slash_selected = (state.slash_selected + 1) % slash_matches.len();
+                local.slash_selected = (local.slash_selected + 1) % slash_matches.len();
             } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
-                state.slash_selected = if state.slash_selected == 0 {
+                local.slash_selected = if local.slash_selected == 0 {
                     slash_matches.len() - 1
                 } else {
-                    state.slash_selected - 1
+                    local.slash_selected - 1
                 };
             } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
-                state.input.clear();
-                state.slash_selected = 0;
+                local.input.clear();
+                local.slash_selected = 0;
             } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
-                let idx = state.slash_selected.min(slash_matches.len() - 1);
+                let idx = local.slash_selected.min(slash_matches.len() - 1);
                 run_slash = Some((slash_matches[idx].command, String::new()));
             }
         });
@@ -605,7 +602,7 @@ fn draw_composer(
     if let Some(query) = slash_query.as_deref()
         && slash_open
     {
-        if let Some(cmd) = commands::draw_slash_menu(ui, panel, query, &mut state.slash_selected) {
+        if let Some(cmd) = commands::draw_slash_menu(ui, panel, query, &mut local.slash_selected) {
             run_slash = Some((cmd, String::new()));
         }
         ui.add_space(Space::Xs.px(ui));
@@ -626,15 +623,15 @@ fn draw_composer(
 
     if enter && run_slash.is_none() {
         if slash_open {
-            let idx = state.slash_selected.min(slash_matches.len() - 1);
+            let idx = local.slash_selected.min(slash_matches.len() - 1);
             run_slash = Some((slash_matches[idx].command, String::new()));
-        } else if let Some((cmd, args)) = commands::match_exact(&state.input) {
+        } else if let Some((cmd, args)) = commands::match_exact(&local.input) {
             run_slash = Some((cmd, args.to_owned()));
         }
     }
 
     if let Some((cmd, args)) = run_slash {
-        execute_slash_command(state, cmd, args);
+        execute_slash_command(state, local, cmd, args);
     }
 
     let hint = if state.compacting {
@@ -645,7 +642,7 @@ fn draw_composer(
         "Message Celeste… (/ for commands, Enter sends, Shift+Enter newline)"
     };
 
-    let has_payload = !state.input.trim().is_empty() || !state.attachments.is_empty();
+    let has_payload = !local.input.trim().is_empty() || !local.attachments.is_empty();
     let can_send = has_payload && state.attached;
     let (primary_label, primary_steer) = if state.compacting {
         ("Queue", false)
@@ -656,7 +653,7 @@ fn draw_composer(
     };
     if enter && has_payload {
         let steer = state.running && !state.compacting && !cmd_enter;
-        state.intents.push(ChatIntent::Submit { steer });
+        local.intents.push(ChatIntent::Submit { steer });
     }
 
     let palette = &context.theme.palette;
@@ -677,8 +674,8 @@ fn draw_composer(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
 
-            if !state.attachments.is_empty() {
-                let items: Vec<AttachmentChip<'_>> = state
+            if !local.attachments.is_empty() {
+                let items: Vec<AttachmentChip<'_>> = local
                     .attachments
                     .iter()
                     .enumerate()
@@ -698,7 +695,7 @@ fn draw_composer(
                     })
                     .collect();
                 if let Some(index) = draw_attachment_chips(ui, palette, &items, true) {
-                    state.attachments.remove(index);
+                    local.attachments.remove(index);
                 }
                 ui.add_space(Space::Xs.px(ui));
             }
@@ -709,7 +706,7 @@ fn draw_composer(
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.add(
-                        TextArea::new(&mut state.input)
+                        TextArea::new(&mut local.input)
                             .id(input_id)
                             .hint(hint)
                             .label("Prompt")
@@ -736,13 +733,13 @@ fn draw_composer(
                         let queue = ui.add_enabled(can_send, Button::new("Queue").ghost());
                         (&queue).tip("Queue this message for the next turn (Cmd/Ctrl+Enter)");
                         if queue.clicked() {
-                            state.intents.push(ChatIntent::Submit { steer: false });
+                            local.intents.push(ChatIntent::Submit { steer: false });
                         }
                     }
 
                     if state.busy() {
                         if ui.add(Button::new("Stop").danger()).clicked() {
-                            state.intents.push(ChatIntent::Stop);
+                            local.intents.push(ChatIntent::Stop);
                         }
                     }
 
@@ -755,7 +752,7 @@ fn draw_composer(
                             let retry = ui.add(Button::new("Retry").ghost());
                             (&retry).tip("Resume the last interrupted turn");
                             if retry.clicked() {
-                                state.intents.push(ChatIntent::Retry);
+                                local.intents.push(ChatIntent::Retry);
                             }
                         } else if !state.attached {
                             if let Some(error) = &state.attach_error {
@@ -768,7 +765,7 @@ fn draw_composer(
         });
 
     if primary_clicked {
-        state.intents.push(ChatIntent::Submit {
+        local.intents.push(ChatIntent::Submit {
             steer: primary_steer,
         });
     }
@@ -778,7 +775,8 @@ fn draw_transcript(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     panel: Entity,
-    state: &mut ChatState,
+    state: &ChatState,
+    local: &mut ChatView,
     server: &ServerStatus,
     cwd: &Path,
     focused: bool,
@@ -789,7 +787,7 @@ fn draw_transcript(
             ui.add(Text::small(error).wrap());
             ui.add_space(Space::Xs.px(ui));
             if ui.add(Button::new("Retry")).clicked() {
-                state.intents.push(ChatIntent::RetryServer);
+                local.intents.push(ChatIntent::RetryServer);
             }
         });
         ui.add_space(Space::Sm.px(ui));
@@ -800,7 +798,7 @@ fn draw_transcript(
             ui.add(Text::small(error).wrap());
             ui.add_space(Space::Xs.px(ui));
             if ui.add(Button::new("Reconnect")).clicked() {
-                state.intents.push(ChatIntent::Reconnect);
+                local.intents.push(ChatIntent::Reconnect);
             }
         });
         ui.add_space(Space::Sm.px(ui));
@@ -820,9 +818,16 @@ fn draw_transcript(
         return;
     }
 
-    let scroll_to_bottom = std::mem::take(&mut state.scroll_to_bottom);
-    let mut intents = Vec::new();
-    let pending_scroll = state.minimap.pending_scroll_y.take();
+    if state.attached && !state.attaching && local.snapshot != Some(state.token) {
+        local.snapshot = Some(state.token);
+        local.rows.clear();
+        local.burst_overrides.clear();
+        local.minimap.clear();
+        local.scroll_to_bottom = true;
+    }
+    let scroll_to_bottom = std::mem::take(&mut local.scroll_to_bottom);
+
+    let pending_scroll = local.minimap.pending_scroll_y.take();
     let rail_width = timeline::MINIMAP_WIDTH + 4.0;
     let full_rect = ui.available_rect_before_wrap();
     let show_minimap = state.transcript.entries.len() >= 6 && full_rect.width() > rail_width;
@@ -847,16 +852,16 @@ fn draw_transcript(
         .stick_to_bottom(pending_scroll.is_none());
     if let Some(y) = pending_scroll {
         scroll = scroll.vertical_scroll_offset(y);
-    } else if scroll_to_bottom && state.last_max_scroll > 0.0 {
-        scroll = scroll.vertical_scroll_offset(state.last_max_scroll);
+    } else if scroll_to_bottom && local.last_max_scroll > 0.0 {
+        scroll = scroll.vertical_scroll_offset(local.last_max_scroll);
     }
 
     let mut messages = Vec::new();
     let nav_id = egui::Id::new((panel, "message-navigation"));
     let can_navigate = focused
         && ui.is_enabled()
-        && !state.workers_open
-        && state.picker.is_none()
+        && !local.workers_open
+        && local.picker.is_none()
         && !egui::Popup::is_any_open(ui.ctx())
         && !ui.ctx().egui_wants_keyboard_input();
     let direction = if can_navigate {
@@ -932,8 +937,8 @@ fn draw_transcript(
                     match segment {
                         TranscriptSegment::Single(index) => {
                             let y_min = ui.cursor().top() - content_top;
-                            let entry = &mut state.transcript.entries[index];
-                            draw_entry(ui, context, index, entry, cwd, &mut intents);
+                            let entry = &state.transcript.entries[index];
+                            draw_entry(ui, context, index, entry, cwd, local);
                             let y_max = ui.cursor().top() - content_top;
                             if matches!(entry, Entry::User { .. } | Entry::Assistant { .. }) {
                                 messages.push((index, y_min, y_max));
@@ -943,7 +948,7 @@ fn draw_transcript(
                             }
                         }
                         TranscriptSegment::Burst(burst) => {
-                            let expanded = state
+                            let expanded = local
                                 .burst_overrides
                                 .get(&burst.start)
                                 .copied()
@@ -954,11 +959,11 @@ fn draw_transcript(
                                 context,
                                 &burst,
                                 expanded,
-                                &mut state.transcript.entries,
+                                &state.transcript.entries,
                                 cwd,
-                                &mut intents,
+                                local,
                             ) {
-                                state.burst_overrides.insert(burst.start, !expanded);
+                                local.burst_overrides.insert(burst.start, !expanded);
                             }
                             let y_max = ui.cursor().top() - content_top;
                             if burst.failed > 0 || burst.edits > 0 {
@@ -997,7 +1002,7 @@ fn draw_transcript(
                         ui.push_id((panel, "celeste-streaming"), |ui| {
                             if let Some(link) = show_markdown(ui, context, &mut view, context.theme)
                             {
-                                intents.push(ChatIntent::OpenLink(link));
+                                local.intents.push(ChatIntent::OpenLink(link));
                             }
                         });
                     });
@@ -1051,15 +1056,15 @@ fn draw_transcript(
         .inner;
 
     let max_scroll = (output.content_size.y - output.inner_rect.height()).max(0.0);
-    state.last_max_scroll = max_scroll;
-    state.scrolled_up =
+    local.last_max_scroll = max_scroll;
+    local.scrolled_up =
         !scroll_to_bottom && max_scroll > 24.0 && (max_scroll - output.state.offset.y) > 48.0;
 
     if show_minimap {
-        state.minimap.markers = markers;
-        state.minimap.content_height = output.content_size.y;
-        state.minimap.viewport_height = output.inner_rect.height();
-        state.minimap.scroll_offset = output.state.offset.y;
+        local.minimap.markers = markers;
+        local.minimap.content_height = output.content_size.y;
+        local.minimap.viewport_height = output.inner_rect.height();
+        local.minimap.scroll_offset = output.state.offset.y;
         let rail_rect = egui::Rect::from_min_max(
             egui::pos2(
                 full_rect.right() - timeline::MINIMAP_WIDTH,
@@ -1067,13 +1072,13 @@ fn draw_transcript(
             ),
             egui::pos2(full_rect.right(), output.inner_rect.bottom()),
         );
-        timeline::draw_minimap_rail(ui, rail_rect, context, &mut state.minimap);
+        timeline::draw_minimap_rail(ui, rail_rect, context, &mut local.minimap);
     } else {
-        state.minimap.clear();
+        local.minimap.clear();
     }
 
     // Floating jump-to-bottom button when scrolled up.
-    if state.scrolled_up {
+    if local.scrolled_up {
         let live = state.running || !state.transcript.streaming.trim().is_empty();
         let palette = &context.theme.palette;
         let fg_color = if live {
@@ -1152,10 +1157,9 @@ fn draw_transcript(
 
         (&resp).tip("Jump to latest");
         if resp.clicked() {
-            state.scroll_to_bottom = true;
+            local.scroll_to_bottom = true;
         }
     }
-    state.intents.extend(intents);
 }
 
 // Keep the keyboard cursor independent of scroll animation and bottom clamping.
@@ -1187,10 +1191,15 @@ fn draw_entry(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    entry: &mut Entry,
+    entry: &Entry,
     cwd: &Path,
-    intents: &mut Vec<ChatIntent>,
+    local: &mut ChatView,
 ) {
+    let intents = &mut local.intents;
+    let row_view = local.rows.entry(index).or_insert_with(|| RowView {
+        expanded: matches!(entry, Entry::Subagent(report) if report.initially_expanded),
+        ..Default::default()
+    });
     match entry {
         Entry::User { text, attachments } => {
             let palette = &context.theme.palette;
@@ -1256,13 +1265,15 @@ fn draw_entry(
                 intents.push(ChatIntent::CopyText(text.clone()));
             }
         }
-        Entry::Assistant { text, view } => {
+        Entry::Assistant { text } => {
             let hover_id = ui.id().with(("celeste-assistant-hover", index));
             let was_hovered = ui
                 .ctx()
                 .data(|data| data.get_temp::<bool>(hover_id).unwrap_or(false));
             let mut copy_clicked = false;
-            let view = view.get_or_insert_with(|| transcript_markdown(text));
+            let view = row_view
+                .markdown
+                .get_or_insert_with(|| transcript_markdown(text));
             let block_rect = draw_celeste_block(
                 ui,
                 context,
@@ -1286,10 +1297,12 @@ fn draw_entry(
                 intents.push(ChatIntent::CopyText(text.clone()));
             }
         }
-        Entry::Subagent(report) => draw_worker_report(ui, context, index, report, intents),
-        Entry::Reasoning(row) => draw_reasoning(ui, context, index, row),
-        Entry::Tool(tool) => draw_tool(ui, context, index, tool, cwd, intents),
-        Entry::Compaction(row) => draw_compaction(ui, context, index, row),
+        Entry::Subagent(report) => {
+            draw_worker_report(ui, context, index, row_view, report, intents)
+        }
+        Entry::Reasoning(row) => draw_reasoning(ui, context, index, row_view, row),
+        Entry::Tool(tool) => draw_tool(ui, context, index, row_view, tool, cwd, intents),
+        Entry::Compaction(row) => draw_compaction(ui, context, index, row_view, row),
         Entry::Status(row) => draw_status(ui, context, row),
     }
 }
@@ -1301,9 +1314,9 @@ fn draw_burst(
     context: &UiContext<'_>,
     burst: &WorkBurst,
     expanded: bool,
-    entries: &mut [Entry],
+    entries: &[Entry],
     cwd: &Path,
-    intents: &mut Vec<ChatIntent>,
+    local: &mut ChatView,
 ) -> bool {
     let colors = TranscriptColors::new(context);
     let palette = &context.theme.palette;
@@ -1386,7 +1399,7 @@ fn draw_burst(
                             for raw_path in &burst.touched_paths {
                                 let display = relative_display(cwd, Path::new(raw_path));
                                 if ui.add(MenuItem::new(display)).clicked() {
-                                    intents.push(ChatIntent::OpenFile {
+                                    local.intents.push(ChatIntent::OpenFile {
                                         path: PathBuf::from(raw_path),
                                         line: None,
                                     });
@@ -1417,7 +1430,7 @@ fn draw_burst(
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for index in burst.start..burst.end {
-                    draw_entry(ui, context, index, &mut entries[index], cwd, intents);
+                    draw_entry(ui, context, index, &entries[index], cwd, local);
                 }
             });
         });
@@ -1492,29 +1505,29 @@ fn segment_gap(prev: SegmentSpacingKind, next: SegmentSpacingKind) -> f32 {
 }
 
 /// Execute a composer `/` slash command, clearing the prompt input.
-fn execute_slash_command(state: &mut ChatState, cmd: SlashCommand, args: String) {
-    state.input.clear();
-    state.slash_selected = 0;
+fn execute_slash_command(state: &ChatState, local: &mut ChatView, cmd: SlashCommand, args: String) {
+    local.input.clear();
+    local.slash_selected = 0;
     match cmd {
-        SlashCommand::Model => state.intents.push(ChatIntent::OpenModelPicker),
-        SlashCommand::Worker => state.intents.push(ChatIntent::OpenWorkerPicker),
+        SlashCommand::Model => local.intents.push(ChatIntent::OpenModelPicker),
+        SlashCommand::Worker => local.intents.push(ChatIntent::OpenWorkerPicker),
         SlashCommand::Compact => {
             if args.is_empty() {
-                state.compact_text.clear();
-                state.compact_open = true;
+                local.compact_text.clear();
+                local.compact_open = true;
             } else {
-                state.intents.push(ChatIntent::Compact(args));
+                local.intents.push(ChatIntent::Compact(args));
             }
         }
-        SlashCommand::Status => state.intents.push(ChatIntent::RequestStatus),
-        SlashCommand::Workers => state.workers_open = !state.workers_open,
+        SlashCommand::Status => local.intents.push(ChatIntent::RequestStatus),
+        SlashCommand::Workers => local.workers_open = !local.workers_open,
         SlashCommand::AutoApprove => {
             let next = !state.auto_approve();
-            state.intents.push(ChatIntent::SetAutoApprove(next));
+            local.intents.push(ChatIntent::SetAutoApprove(next));
         }
-        SlashCommand::Fork => state.intents.push(ChatIntent::Fork),
-        SlashCommand::New => state.intents.push(ChatIntent::NewChat),
-        SlashCommand::Reconnect => state.intents.push(ChatIntent::Reconnect),
+        SlashCommand::Fork => local.intents.push(ChatIntent::Fork),
+        SlashCommand::New => local.intents.push(ChatIntent::NewChat),
+        SlashCommand::Reconnect => local.intents.push(ChatIntent::Reconnect),
     }
 }
 
@@ -2061,12 +2074,13 @@ fn draw_worker_report(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    report: &mut WorkerReport,
+    row_view: &mut RowView,
+    report: &WorkerReport,
     intents: &mut Vec<ChatIntent>,
 ) {
     let colors = TranscriptColors::new(context);
-    let chevron = if report.expanded { "▾" } else { "▸" };
-    let label = if !report.expanded
+    let chevron = if row_view.expanded { "▾" } else { "▸" };
+    let label = if !row_view.expanded
         && (report.label.contains(" · idle") || report.label.contains(" · running"))
     {
         report
@@ -2078,7 +2092,7 @@ fn draw_worker_report(
     } else {
         report.label.clone()
     };
-    let preview = if report.expanded {
+    let preview = if row_view.expanded {
         None
     } else {
         one_line(report.body.lines().next().unwrap_or_default())
@@ -2092,12 +2106,12 @@ fn draw_worker_report(
         }
     });
     if clicked {
-        report.expanded = !report.expanded;
+        row_view.expanded = !row_view.expanded;
     }
     if !report.body.trim().is_empty() {
-        detail_block(ui, index, report.expanded, |ui| {
-            let view = report
-                .view
+        detail_block(ui, index, row_view.expanded, |ui| {
+            let view = row_view
+                .markdown
                 .get_or_insert_with(|| transcript_markdown(&report.body));
             // Worker reports read as secondary text, like the CLI.
             let mut theme = context.theme.clone();
@@ -2116,13 +2130,14 @@ fn draw_reasoning(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    row: &mut ReasoningRow,
+    row_view: &mut RowView,
+    row: &ReasoningRow,
 ) {
     let colors = TranscriptColors::new(context);
     if row.text.trim().is_empty() && row.done {
         return;
     }
-    let chevron = if row.expanded { "▾" } else { "▸" };
+    let chevron = if row_view.expanded { "▾" } else { "▸" };
     let clicked = transcript_row(ui, index, true, |ui| {
         if row.done {
             ui.add(Text::new("✦").color(colors.mint));
@@ -2138,10 +2153,10 @@ fn draw_reasoning(
         ui.add(Text::new(chevron).color(colors.dim));
     });
     if clicked {
-        row.expanded = !row.expanded;
+        row_view.expanded = !row_view.expanded;
     }
     if !row.text.trim().is_empty() {
-        detail_block(ui, index, row.expanded, |ui| {
+        detail_block(ui, index, row_view.expanded, |ui| {
             let long = row.text.lines().count() > 12;
             let body = |ui: &mut egui::Ui| {
                 detail_text(ui, row.text.trim(), colors.dim);
@@ -2162,7 +2177,8 @@ fn draw_tool(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    tool: &mut ToolRow,
+    row_view: &mut RowView,
+    tool: &ToolRow,
     cwd: &Path,
     intents: &mut Vec<ChatIntent>,
 ) {
@@ -2180,7 +2196,7 @@ fn draw_tool(
         ToolState::Done => colors.mint,
         ToolState::Failed => colors.rose,
     };
-    let expanded_read = tool.expanded && matches!(tool.name.as_str(), "read" | "view_image");
+    let expanded_read = row_view.expanded && matches!(tool.name.as_str(), "read" | "view_image");
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         match state {
@@ -2248,10 +2264,18 @@ fn draw_tool(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
     {
-        tool.expanded = !tool.expanded;
+        row_view.expanded = !row_view.expanded;
     }
-    detail_block(ui, index, tool.expanded, |ui| {
-        super::tools::draw_details(ui, context, index, tool, cwd, intents);
+    detail_block(ui, index, row_view.expanded, |ui| {
+        super::tools::draw_details(
+            ui,
+            context,
+            index,
+            tool,
+            &mut row_view.markdown,
+            cwd,
+            intents,
+        );
     });
 }
 
@@ -2259,7 +2283,8 @@ fn draw_compaction(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     index: usize,
-    row: &mut CompactionRow,
+    row_view: &mut RowView,
+    row: &CompactionRow,
 ) {
     let colors = TranscriptColors::new(context);
     let (symbol, symbol_color) = match &row.outcome {
@@ -2302,9 +2327,9 @@ fn draw_compaction(
         }
     });
     if clicked {
-        row.expanded = !row.expanded;
+        row_view.expanded = !row_view.expanded;
     }
-    detail_block(ui, index, row.expanded, |ui| {
+    detail_block(ui, index, row_view.expanded, |ui| {
         if let Some(instructions) = &row.instructions {
             detail_text(ui, instructions, colors.dim);
         }
@@ -2450,7 +2475,7 @@ fn approval_details(request: &Approval) -> ApprovalDetails {
     }
 }
 
-fn draw_approval_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
+fn draw_approval_tray(ui: &mut egui::Ui, panel: Entity, state: &ChatState, local: &mut ChatView) {
     let Some(request) = state.approvals.front().cloned() else {
         return;
     };
@@ -2519,23 +2544,17 @@ fn draw_approval_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                             .tone(Tone::Error)
                             .wrap(),
                     );
-                    ui.add(
-                        Text::small(format!("{args:#}"))
-                            .muted()
-                            .wrap()
-                            .selectable(),
-                    );
+                    ui.add(Text::small(format!("{args:#}")).muted().wrap().selectable());
                 }
             });
     });
     ui.add_space(Space::Xs.px(ui));
 
     if let Some(allow) = decision {
-        state.intents.push(ChatIntent::Decide {
+        local.intents.push(ChatIntent::Decide {
             id: request.id,
             allow,
         });
-        state.approvals.retain(|approval| approval.id != request.id);
     }
 }
 
@@ -2546,7 +2565,7 @@ fn compact_json(value: &serde_json::Value) -> String {
     }
 }
 
-fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
+fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &ChatState, local: &mut ChatView) {
     let instances = &state.instances;
     let running = state.running_subagents;
     let idle = instances.len().saturating_sub(running);
@@ -2610,11 +2629,8 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                                         }
                                         if instance.queued > 0 {
                                             ui.add(
-                                                Text::small(format!(
-                                                    "{} queued",
-                                                    instance.queued
-                                                ))
-                                                .muted(),
+                                                Text::small(format!("{} queued", instance.queued))
+                                                    .muted(),
                                             );
                                         }
                                         ui.with_layout(
@@ -2651,15 +2667,15 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
         });
 
     if let Some(id) = stop {
-        state.intents.push(ChatIntent::StopWorker(id));
+        local.intents.push(ChatIntent::StopWorker(id));
     }
     if close || response.should_close() {
-        state.workers_open = false;
+        local.workers_open = false;
     }
 }
 
-fn draw_compact_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
-    if !state.compact_open {
+fn draw_compact_tray(ui: &mut egui::Ui, panel: Entity, local: &mut ChatView) {
+    if !local.compact_open {
         return;
     }
     let mut compact = false;
@@ -2689,7 +2705,7 @@ fn draw_compact_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
         );
         ui.add_space(Space::Xs.px(ui));
         ui.add(
-            TextArea::new(&mut state.compact_text)
+            TextArea::new(&mut local.compact_text)
                 .id(egui::Id::new((panel, "celeste-compact-input")))
                 .hint("Optional instructions to guide the summary…")
                 .label("Compaction instructions")
@@ -2700,16 +2716,16 @@ fn draw_compact_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
     ui.add_space(Space::Xs.px(ui));
 
     if compact {
-        let instructions = state.compact_text.trim().to_owned();
-        state.intents.push(ChatIntent::Compact(instructions));
-        state.compact_open = false;
+        let instructions = local.compact_text.trim().to_owned();
+        local.intents.push(ChatIntent::Compact(instructions));
+        local.compact_open = false;
     } else if close {
-        state.compact_open = false;
+        local.compact_open = false;
     }
 }
 
-fn draw_dialog_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
-    let Some(dialog) = state.dialog.as_mut() else {
+fn draw_dialog_tray(ui: &mut egui::Ui, panel: Entity, local: &mut ChatView) {
+    let Some(dialog) = local.dialog.as_mut() else {
         return;
     };
     let mut action: Option<ChatIntent> = None;
@@ -2738,8 +2754,7 @@ fn draw_dialog_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
                     if rename {
                         let title = text.trim().to_owned();
                         if title.is_empty() || title.contains(char::is_control) {
-                            state.notice =
-                                Some(Notice::Error("Enter a non-empty, single-line title".into()));
+                            local.intents.push(ChatIntent::InvalidTitle);
                             close = false;
                         } else {
                             action = Some(ChatIntent::RenameThread(title));
@@ -2752,10 +2767,10 @@ fn draw_dialog_tray(ui: &mut egui::Ui, panel: Entity, state: &mut ChatState) {
     ui.add_space(Space::Xs.px(ui));
 
     if let Some(action) = action {
-        state.intents.push(action);
-        state.dialog = None;
+        local.intents.push(action);
+        local.dialog = None;
     } else if close {
-        state.dialog = None;
+        local.dialog = None;
     }
 }
 
@@ -2763,11 +2778,12 @@ fn draw_picker(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     panel: Entity,
-    state: &mut ChatState,
+    state: &ChatState,
+    local: &mut ChatView,
     catalog: Option<&crate::celeste::worker::Catalog>,
     catalog_version: u64,
 ) {
-    let Some(picker) = state.picker.as_mut() else {
+    let Some(picker) = local.picker.as_mut() else {
         return;
     };
     let worker = picker.worker;
@@ -2790,24 +2806,23 @@ fn draw_picker(
     match outcome {
         Some(PickerOutcome::Chosen(config)) => {
             if worker {
-                state.intents.push(ChatIntent::SetWorker(config));
+                local.intents.push(ChatIntent::SetWorker(config));
             } else if let Some(config) = config {
-                state.intents.push(ChatIntent::ApplyModel(config));
+                local.intents.push(ChatIntent::ApplyModel(config));
             }
-            state.picker = None;
+            local.picker = None;
         }
         Some(PickerOutcome::Favourite { config, favourite }) => {
-            state
+            local
                 .intents
                 .push(ChatIntent::SetFavourite { config, favourite });
         }
-        Some(PickerOutcome::Cancelled) => state.picker = None,
+        Some(PickerOutcome::Cancelled) => local.picker = None,
         None => {}
     }
 }
 
-/// Open `thread` in a chat panel, focusing the one that shows it if there is
-/// one already.
+/// A click reuses a panel only within the active layout. Drops bypass this.
 pub fn open_chat(
     world: &mut World,
     thread: ThreadId,
@@ -2815,24 +2830,28 @@ pub fn open_chat(
     title: String,
     placement: Placement,
 ) -> Result<Entity, String> {
-    let existing = world
-        .query::<(Entity, &CelesteChatPanel)>()
-        .iter(world)
-        .find(|(_, panel)| panel.thread_id == thread.get())
-        .map(|(entity, _)| entity);
+    let existing = world.bedtime().layouts().active().and_then(|layout| {
+        world
+            .bedtime()
+            .layouts()
+            .panels(layout)
+            .into_iter()
+            .find(|&panel| {
+                world
+                    .get::<CelesteChatPanel>(panel)
+                    .is_some_and(|chat| chat.thread_id == thread.get())
+            })
+    });
     if let Some(panel) = existing {
         world.bedtime_mut().layouts_mut().focus_panel(panel)?;
         return Ok(panel);
     }
     world.bedtime_mut().open_panel_at(
-        (
-            CelesteChatPanel {
-                thread_id: thread.get(),
-                session_id,
-                title: title.clone(),
-            },
-            ChatState::new(thread, session_id, title),
-        ),
+        CelesteChatPanel {
+            thread_id: thread.get(),
+            session_id,
+            title,
+        },
         placement,
     )
 }
@@ -2898,8 +2917,8 @@ fn split_line(text: &str) -> (&str, Option<u32>) {
     }
 }
 
-pub(crate) fn request_attach(world: &mut World, panel: Entity, cwd: &Path) -> bool {
-    let Some((thread, session, token)) = world.get_mut::<ChatState>(panel).map(|mut state| {
+pub(crate) fn request_attach(world: &mut World, shared: Entity, cwd: &Path) -> bool {
+    let Some((thread, session, token)) = world.get_mut::<ChatState>(shared).map(|mut state| {
         state.token = state.token.wrapping_add(1);
         state.attach_requested = true;
         state.attaching = true;
@@ -2932,21 +2951,20 @@ fn send_live(world: &World, thread: ThreadId, token: u64, command: LiveCommand) 
 
 /// Do what the chat panels' drawing and actions asked for.
 pub(crate) fn apply_intents(world: &mut World) {
-    let panels: Vec<Entity> = world
-        .query_filtered::<Entity, With<CelesteChatPanel>>()
+    let panels: Vec<_> = world
+        .query::<(Entity, &ChatLink)>()
         .iter(world)
+        .map(|(panel, link)| (panel, link.0))
         .collect();
-    for panel in panels {
-        let (intents, pending_notice, pending_att_err) = world
-            .get_mut::<ChatState>(panel)
-            .map(|mut state| {
-                (
-                    std::mem::take(&mut state.intents),
-                    state.notice.take(),
-                    state.attachment_error.take(),
-                )
-            })
-            .unwrap_or_default();
+    for (panel, shared) in panels {
+        let Some(mut view) = world.get_mut::<ChatView>(panel) else {
+            continue;
+        };
+        let intents = std::mem::take(&mut view.intents);
+        let pending_att_err = view.attachment_error.take();
+        let pending_notice = world
+            .get_mut::<ChatState>(shared)
+            .and_then(|mut state| state.notice.take());
         if let Some(notice) = pending_notice {
             let toast = match notice {
                 Notice::Error(text) => Notification::error(text),
@@ -2965,19 +2983,20 @@ pub(crate) fn apply_intents(world: &mut World) {
             .map(|root| root.0.clone())
             .unwrap_or_default();
         for intent in intents {
-            apply_intent(world, panel, &cwd, intent);
+            apply_intent(world, panel, shared, &cwd, intent);
         }
     }
 }
 
-fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent) {
+fn apply_intent(world: &mut World, panel: Entity, shared: Entity, cwd: &Path, intent: ChatIntent) {
     let Some((thread, session, token)) = world
-        .get::<ChatState>(panel)
+        .get::<ChatState>(shared)
         .map(|state| (state.thread_id, state.session_id, state.token))
     else {
         return;
     };
     match intent {
+        ChatIntent::InvalidTitle => notice(world, panel, "Enter a non-empty, single-line title"),
         ChatIntent::OpenLink(link) => {
             let result = open_link(world, panel, cwd, &link);
             world
@@ -2998,7 +3017,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
         }
         ChatIntent::OpenThread(id) => {
             let title = world
-                .get::<ChatState>(panel)
+                .get::<ChatState>(shared)
                 .and_then(|state| state.threads.iter().find(|thread| thread.id == id))
                 .map(|thread| thread.title.clone())
                 .unwrap_or_else(|| format!("Thread #{id}"));
@@ -3011,7 +3030,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
             let image = world
                 .get_resource_mut::<Clipboard>()
                 .map(|mut clipboard| clipboard.read_image_if_present());
-            let Some(mut state) = world.get_mut::<ChatState>(panel) else {
+            let Some(mut state) = world.get_mut::<ChatView>(panel) else {
                 return;
             };
             match image {
@@ -3035,7 +3054,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
             }
         }
         ChatIntent::AttachPaths(paths) => {
-            let Some(mut state) = world.get_mut::<ChatState>(panel) else {
+            let Some(mut state) = world.get_mut::<ChatView>(panel) else {
                 return;
             };
             for path in paths {
@@ -3074,7 +3093,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
             let _ = world
                 .resource::<CelesteConnection>()
                 .send(Request::RefreshCatalog);
-            let Some(mut state) = world.get_mut::<ChatState>(panel) else {
+            let Some(state) = world.get::<ChatState>(shared) else {
                 return;
             };
             let current = if worker {
@@ -3082,7 +3101,10 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
             } else {
                 Some(state.options.main_model())
             };
-            state.picker = Some(match &catalog {
+            let Some(mut view) = world.get_mut::<ChatView>(panel) else {
+                return;
+            };
+            view.picker = Some(match &catalog {
                 Some(catalog) => ModelPicker::new(
                     worker,
                     current.as_ref(),
@@ -3121,7 +3143,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 return;
             };
             let options = world
-                .get::<ChatState>(panel)
+                .get::<ChatState>(shared)
                 .map(|state| state.options.clone());
             let sent = world
                 .resource::<CelesteConnection>()
@@ -3130,9 +3152,9 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                     options,
                 });
             if sent.is_ok()
-                && let Some(mut state) = world.get_mut::<ChatState>(panel)
+                && let Some(mut state) = world.get_mut::<ChatState>(shared)
             {
-                state.new_thread_pending = true;
+                state.new_thread_pending = Some(panel);
             }
         }
         ChatIntent::Fork => {
@@ -3140,9 +3162,9 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 .resource::<CelesteConnection>()
                 .send(Request::ForkThread { thread_id: thread });
             if sent.is_ok()
-                && let Some(mut state) = world.get_mut::<ChatState>(panel)
+                && let Some(mut state) = world.get_mut::<ChatState>(shared)
             {
-                state.fork_pending = true;
+                state.fork_pending = Some(panel);
             }
         }
         ChatIntent::RenameThread(title) => {
@@ -3164,7 +3186,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
             let _ = world
                 .resource::<CelesteConnection>()
                 .send(Request::Detach { thread_id: thread });
-            if let Some(mut state) = world.get_mut::<ChatState>(panel) {
+            if let Some(mut state) = world.get_mut::<ChatState>(shared) {
                 state.deleting = true;
                 state.attached = false;
                 state.attaching = false;
@@ -3181,8 +3203,8 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 .get_resource::<CelesteConnection>()
                 .is_some_and(|connection| connection.server == ServerStatus::Ready);
             if ready {
-                request_attach(world, panel, cwd);
-            } else if let Some(mut state) = world.get_mut::<ChatState>(panel) {
+                request_attach(world, shared, cwd);
+            } else if let Some(mut state) = world.get_mut::<ChatState>(shared) {
                 state.attach_error = None;
                 state.attach_requested = false;
                 state.attached = false;
@@ -3192,7 +3214,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
         ChatIntent::Stop => {
             if send_live(world, thread, token, LiveCommand::Cancel(CancelScope::Turn)) {
                 let compacting = world
-                    .get::<ChatState>(panel)
+                    .get::<ChatState>(shared)
                     .is_some_and(|state| state.compacting);
                 notice(
                     world,
@@ -3205,18 +3227,18 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 );
             }
         }
-        ChatIntent::Submit { steer } => submit(world, panel, thread, token, steer),
+        ChatIntent::Submit { steer } => submit(world, panel, shared, steer),
         ChatIntent::DropQueued(id) => {
             send_live(world, thread, token, LiveCommand::DropQueued(id));
         }
         ChatIntent::Decide { id, allow } => {
-            if let Some(mut state) = world.get_mut::<ChatState>(panel) {
+            if let Some(mut state) = world.get_mut::<ChatState>(shared) {
                 state.approvals.retain(|approval| approval.id != id);
             }
             send_live(world, thread, token, LiveCommand::Decide { id, allow });
         }
         ChatIntent::Retry => {
-            let Some(state) = world.get::<ChatState>(panel) else {
+            let Some(state) = world.get::<ChatState>(shared) else {
                 return;
             };
             if state.busy() {
@@ -3240,7 +3262,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 notice(world, panel, "This chat has no session yet.");
                 return;
             };
-            if let Some(mut state) = world.get_mut::<ChatState>(panel) {
+            if let Some(mut state) = world.get_mut::<ChatState>(shared) {
                 state.auto_approve_previous =
                     state.session.as_ref().map(|session| session.auto_approve);
                 if let Some(session) = state.session.as_mut() {
@@ -3260,7 +3282,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 });
         }
         ChatIntent::ApplyModel(config) => {
-            let Some(state) = world.get::<ChatState>(panel) else {
+            let Some(state) = world.get::<ChatState>(shared) else {
                 return;
             };
             if !state.attached {
@@ -3280,7 +3302,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 });
         }
         ChatIntent::SetWorker(worker) => {
-            let Some(state) = world.get::<ChatState>(panel) else {
+            let Some(state) = world.get::<ChatState>(shared) else {
                 return;
             };
             if !state.attached {
@@ -3304,7 +3326,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
                 .send(Request::SetFavourite { config, favourite });
         }
         ChatIntent::Compact(instructions) => {
-            let Some(state) = world.get::<ChatState>(panel) else {
+            let Some(state) = world.get::<ChatState>(shared) else {
                 return;
             };
             if state.busy() {
@@ -3318,7 +3340,7 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
             } else if !state.transcript.can_compact() {
                 notice(world, panel, "No new messages to compact.");
             } else if send_live(world, thread, token, LiveCommand::Compact(instructions)) {
-                if let Some(mut state) = world.get_mut::<ChatState>(panel) {
+                if let Some(mut state) = world.get_mut::<ChatState>(shared) {
                     state.compacting = true;
                     state.running = true;
                     state.notice = None;
@@ -3341,30 +3363,20 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &Path, intent: ChatIntent
     }
 }
 
-fn submit(world: &mut World, panel: Entity, thread: ThreadId, token: u64, steer: bool) {
-    let Some((message, busy, compacting, attached)) =
-        world.get_mut::<ChatState>(panel).map(|mut state| {
-            if !state.attached {
-                return (None, false, false, false);
-            }
-            let message = attachments::message(&state.input, &state.attachments);
-            let busy = state.busy();
-            let compacting = state.compacting;
-            if message.is_some() {
-                state.input.clear();
-                state.attachments.clear();
-                state.retryable = false;
-            }
-            (message, busy, compacting, state.attached)
-        })
-    else {
+fn submit(world: &mut World, panel: Entity, shared: Entity, steer: bool) {
+    let Some(state) = world.get::<ChatState>(shared) else {
         return;
     };
-    if !attached {
+    if !state.attached {
         notice(world, panel, "Reconnect before sending a message.");
         return;
     }
-    let Some(message) = message else {
+    let (thread, token, busy, compacting) =
+        (state.thread_id, state.token, state.busy(), state.compacting);
+    let Some(view) = world.get::<ChatView>(panel) else {
+        return;
+    };
+    let Some(message) = attachments::message(&view.input, &view.attachments) else {
         return;
     };
     let command = if steer && busy && !compacting {
@@ -3373,31 +3385,37 @@ fn submit(world: &mut World, panel: Entity, thread: ThreadId, token: u64, steer:
         LiveCommand::Say(message)
     };
     let queued = busy && !steer;
-    if send_live(world, thread, token, command)
-        && queued
-        && let Some(mut state) = world.get_mut::<ChatState>(panel)
-    {
-        state.note("Message queued for the next turn");
+    if send_live(world, thread, token, command) {
+        if let Some(mut view) = world.get_mut::<ChatView>(panel) {
+            view.input.clear();
+            view.attachments.clear();
+        }
+        if let Some(mut state) = world.get_mut::<ChatState>(shared) {
+            state.retryable = false;
+            if queued {
+                state.note("Message queued for the next turn");
+            }
+        }
     }
 }
 
 fn notice(world: &mut World, panel: Entity, text: impl Into<String>) {
-    if let Some(mut state) = world.get_mut::<ChatState>(panel) {
+    if let Some(&ChatLink(shared)) = world.get::<ChatLink>(panel)
+        && let Some(mut state) = world.get_mut::<ChatState>(shared)
+    {
         state.error(text.into());
     }
 }
 
-/// Show a worker result in the panel that asked for it (or as a notification
-/// when the panel is gone).
+/// Report a worker result once, regardless of the number of panels.
 pub(crate) fn notify_panel(world: &mut World, thread: ThreadId, text: impl Into<String>) {
     let text = text.into();
-    let panel = world
-        .query::<(Entity, &CelesteChatPanel)>()
-        .iter(world)
-        .find(|(_, panel)| panel.thread_id == thread.get())
-        .map(|(entity, _)| entity);
-    if let Some(panel) = panel {
-        notice(world, panel, text);
+    if let Some(mut state) = world
+        .query::<&mut ChatState>()
+        .iter_mut(world)
+        .find(|state| state.thread_id == thread)
+    {
+        state.error(text);
     } else {
         world.bedtime_mut().notify(Notification::warning(text));
     }

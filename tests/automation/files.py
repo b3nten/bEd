@@ -18,8 +18,7 @@ def until(bed, check, what):
     raise AssertionError(f"never: {what}")
 
 
-# Counting a file's name counts buttons (its row in the tree and its tab):
-# the status bar shows the focused file's name too, as a label.
+# Counting a file's name counts buttons (its row in the tree and its tab).
 def row(bed, name):
     """The tree's row (tabs with the same name are further right)."""
     return min(bed.find_all(name), key=lambda widget: widget["rect"][0])

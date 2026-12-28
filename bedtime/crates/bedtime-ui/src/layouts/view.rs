@@ -15,8 +15,26 @@ use bevy::prelude::*;
 use std::{collections::HashMap, sync::Arc};
 
 const PANEL_BORDER_WIDTH: f32 = 1.0;
-/// Longer titles are shortened in the middle.
-const MAX_TAB_WIDTH: f32 = 210.0;
+const MIN_TAB_WIDTH: f32 = 70.0;
+/// Width ceiling when a tab bar overflows; wider tabs shrink down to this
+/// before the bar begins scrolling.
+const CROWDED_TAB_WIDTH: f32 = 200.0;
+
+/// Largest shared tab width cap (at least `CROWDED_TAB_WIDTH`) that fits
+/// `natural_widths` inside `available`, or `f32::INFINITY` when all tabs fit.
+fn tab_width_cap(natural_widths: &[f32], available: f32) -> f32 {
+    let mut sorted: Vec<f32> = natural_widths.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mut remaining = available;
+    for (i, &w) in sorted.iter().enumerate() {
+        let left = (sorted.len() - i) as f32;
+        if w * left > remaining {
+            return (remaining / left).max(CROWDED_TAB_WIDTH);
+        }
+        remaining -= w;
+    }
+    f32::INFINITY
+}
 
 /// An area's tab bar: one control row, with a little room above and below.
 fn tab_bar_height(metrics: &crate::Metrics) -> f32 {
@@ -520,13 +538,11 @@ impl Tab {
         font: egui::FontId,
         text: String,
     ) -> Arc<egui::Galley> {
-        let (font_id, faux_italics) =
-            crate::fonts::styled(painter.ctx(), font, false, self.style.italic);
+        let font_id = crate::fonts::styled(painter.ctx(), font, false, self.style.italic);
         painter.layout_job(egui::text::LayoutJob::single_section(
             text,
             egui::TextFormat {
                 font_id,
-                italics: faux_italics,
                 // Resolve the animated theme color when painting, without
                 // reshaping or changing the metrics used to measure this tab.
                 color: egui::Color32::PLACEHOLDER,
@@ -1361,9 +1377,10 @@ fn draw(
             bar
         };
         let tabs_min = bar.min;
+        let available = (bar.max.x - tabs_min.x).max(1.0);
         let font = egui::FontId::proportional(crate::theme::control_font(frame.metrics));
         let icon_side = crate::theme::control_icon(frame.metrics);
-        let labels: Vec<_> = group
+        let measured: Vec<_> = group
             .tabs
             .iter()
             .map(|t| {
@@ -1375,14 +1392,27 @@ fn draw(
                     } else {
                         0.0
                     };
-                let (galley, elided) =
-                    t.fitted_label(&painter, font.clone(), MAX_TAB_WIDTH - extra);
-                let width = (galley.size().x + extra).clamp(70.0, MAX_TAB_WIDTH);
-                (t, galley, width, elided)
+                let galley = t.layout_label(&painter, font.clone());
+                let natural = (galley.size().x + extra).max(MIN_TAB_WIDTH);
+                (t, galley, extra, natural)
+            })
+            .collect();
+        let naturals: Vec<f32> = measured.iter().map(|(_, _, _, w)| *w).collect();
+        let cap = tab_width_cap(&naturals, available);
+        let labels: Vec<_> = measured
+            .into_iter()
+            .map(|(t, galley, extra, natural)| {
+                if natural <= cap {
+                    (t, galley, natural, false)
+                } else {
+                    let (galley, elided) =
+                        t.fitted_label(&painter, font.clone(), (cap - extra).max(0.0));
+                    let width = (galley.size().x + extra).clamp(MIN_TAB_WIDTH, cap);
+                    (t, galley, width, elided)
+                }
             })
             .collect();
         let total: f32 = labels.iter().map(|(_, _, w, _)| *w).sum();
-        let available = (bar.max.x - tabs_min.x).max(1.0);
         let scroll = state.tab_scroll.entry(group.entity).or_default();
         if Rect::from_corners(tabs_min, bar.max).contains(mouse) {
             let delta = frame.ui.input(|i| i.smooth_scroll_delta);
@@ -1426,16 +1456,6 @@ fn draw(
             focused == Some(group.entity),
         );
         let accent = crate::theme::color(crate::theme::mix(p.muted, p.accent, focus));
-        let mut grip = er(bar);
-        grip.min.x = x + total + 6.0;
-        grip.max.x -= 9.0;
-        if grip.width() > 12.0 {
-            crate::retro::grip(
-                &tabs_painter,
-                grip,
-                accent.gamma_multiply(0.2 + 0.18 * focus),
-            );
-        }
         for (tab, galley, width, _elided) in labels {
             let target = Rect::from_corners(
                 Vec2::new(x, bar.min.y + PANEL_BORDER_WIDTH),
@@ -1515,12 +1535,6 @@ fn draw(
                     },
                     accent.gamma_multiply(0.07 * hover + 0.14 * latched),
                 );
-                if latched > 0.0 && face.width() > 8.0 {
-                    let mut stripe = face.shrink2(egui::vec2(4.0, 0.0));
-                    stripe.set_height(2.0);
-                    stripe.set_width(stripe.width() * latched);
-                    tabs_painter.rect_filled(stripe, 0.0, accent.gamma_multiply(latched));
-                }
             }
             let emphasis = frame.animate_bool_with_duration(
                 response.id.with("text-color"),
@@ -2292,6 +2306,24 @@ mod tests {
             crate::theme::control_height(&metrics) + 6.0
         );
         assert_eq!(crate::theme::control_font(&metrics), metrics.font_size);
+    }
+
+    #[test]
+    fn tab_width_cap_expands_to_fit_and_floors_at_crowded_width() {
+        use super::{CROWDED_TAB_WIDTH, tab_width_cap};
+        // Fits comfortably: no cap, tabs keep their natural widths past 200pt.
+        assert_eq!(tab_width_cap(&[100.0, 320.0], 500.0), f32::INFINITY);
+        // Partial overflow: short tab stays untouched, long tabs share the remainder.
+        assert_eq!(tab_width_cap(&[100.0, 350.0, 400.0], 600.0), 250.0);
+        // Crowded overflow: floor at CROWDED_TAB_WIDTH so horizontal scrolling takes over.
+        assert_eq!(
+            tab_width_cap(&[100.0, 350.0, 400.0], 450.0),
+            CROWDED_TAB_WIDTH
+        );
+        assert_eq!(
+            tab_width_cap(&[100.0, 100.0, 100.0], 250.0),
+            CROWDED_TAB_WIDTH
+        );
     }
 
     #[test]

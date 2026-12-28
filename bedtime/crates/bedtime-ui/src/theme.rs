@@ -13,8 +13,7 @@ pub(crate) use system::install as install_system_appearance;
 
 pub type Rgba = [f32; 4];
 
-/// Line height over font size for the bundled Bedfont; installed monospace
-/// fonts are shorter. Controls are sized for it so every font's text fits.
+/// Control sizing allowance relative to font size, independent of the active face.
 pub(crate) const LINE_HEIGHT: f32 = 1.33;
 
 /// The font sizes a theme can use, in points.
@@ -120,11 +119,11 @@ impl Syntax {
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
     pub font_size: f32,
-    /// An installed family (see `fonts::InstalledFonts`); `None` is Bedfont.
+    /// An installed family (see `fonts::InstalledFonts`); `None` is Default.
     #[serde(default)]
     pub font_family: Option<String>,
     /// Additional installed families checked right after the primary font,
-    /// ahead of Bedfont and automatic system fallbacks.
+    /// ahead of Default and automatic system fallbacks.
     #[serde(default)]
     pub fallback_fonts: Vec<String>,
     /// Padding inside a control, and egui's own `button_padding`.

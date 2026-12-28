@@ -228,12 +228,13 @@ The built-in themes use bEd's Everforest Medium terminal palettes. These are
 independent of the default foreground/background and are validated alongside the
 semantic colors; terminal consumers own contrast adjustment and OSC overrides.
 
-Bedfont (bundled Nordwand Mono 1.3.3) supplies the UI typography, including the matching real bold monospace
-face exposed by `fonts::monospace_bold(size)`. `fonts::definitions()` supplies both
-faces and egui's Unicode fallbacks for hosts customizing their font definitions,
+**Default** (`fonts::DEFAULT_FAMILY`) is the bundled Space Mono 1.003 family.
+`fonts::definitions()` registers regular, bold, italic and bold italic faces
+and egui's Unicode fallbacks for hosts customizing their font definitions,
 with bundled DejaVu Sans Mono ahead of egui's emoji fonts for dingbats and symbols
 (TUI spinner stars, check marks) the text fonts lack.
-`fonts::DEFAULT_FAMILY` is the application-facing name, **Bedfont**. The original
+`fonts::styled()` selects real faces without synthetic slant. When a combined
+face is missing, it prefers bold, then italic, then regular. The original
 font files are unmodified; [provenance and license](assets/fonts/UPSTREAM.md)
 travel with the embedded assets.
 
@@ -258,15 +259,16 @@ Popup, menu and tooltip padding is derived from the body font too, so overlays
 share one compact inset and scale with the surface.
 
 The theme chooses the font: `Metrics::font_family` names an installed family,
-`None` is Bedfont. The runtime applies fonts itself when a context first draws
-and when the family changes; hosts don't call `set_fonts`. A named family's
-regular and bold faces go in front of Bedfont, so Bedfont and egui's Unicode
-fallbacks cover what it lacks. With the `system-fonts` feature, initialising
+`None` is Default. The runtime applies fonts when a context first draws and
+when the family or `Metrics::fallback_fonts` changes; hosts don't call `set_fonts`.
+Explicit fallbacks are tried in order immediately after the selected face,
+before the remaining bundled fonts. Put custom icon fonts first in that list
+when multiple installed fonts assign different icons to the same private-use code point. With the `system-fonts` feature, initialising
 the `fonts::InstalledFonts` resource discovers installed families on a
 background thread (`loading()`, `error()`, `families()` with a `monospaced`
 flag). While it's loading, a named family waits and the current fonts stay; a
 family that isn't installed, or any family without discovery, falls back to
-Bedfont. Which families to offer is the host's choice. Layout and panel configuration
+Default. Which families to offer is the host's choice. Layout and panel configuration
 belongs to `layouts::LayoutSurface`, independently of `Theme`.
 The core has no layout configuration components (`layouts` adds them); ordinary egui widgets and layout
 remain available directly.

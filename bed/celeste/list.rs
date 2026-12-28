@@ -114,43 +114,17 @@ fn new_chat_action(world: &mut World, invocation: ActionInvocation) -> ActionRes
     Ok(())
 }
 
-/// A drag source's constructor: opens `session`'s main thread in a chat panel
-/// where it is dropped. Sessions without a main thread are not offered as drag
-/// sources; they stay click-only until the server has created one.
-pub(crate) fn session_factory(session: SessionInfo) -> PanelFactory {
+/// Dropping a session always creates a new view, even in the same area.
+pub(super) fn session_factory(thread: ThreadId, session_id: u64, title: String) -> PanelFactory {
+    let panel = CelesteChatPanel {
+        thread_id: thread.get(),
+        session_id: Some(session_id),
+        title,
+    };
     PanelFactory::new(CelesteChatPanel::LABEL, move |world, area| {
-        let Some(thread) = session.main_thread_id else {
-            return Entity::PLACEHOLDER;
-        };
-        // LiveSessions has one connection per thread. Move an existing tab
-        // (including its draft) rather than detaching it by opening a duplicate.
-        let existing = world
-            .query::<(Entity, &CelesteChatPanel)>()
-            .iter(world)
-            .find_map(|(entity, chat)| (chat.thread_id == thread.get()).then_some(entity));
-        if let Some(panel) = existing {
-            return world
-                .bedtime_mut()
-                .layouts_mut()
-                .move_tab(panel, area, usize::MAX)
-                .map(|()| panel)
-                .unwrap_or(Entity::PLACEHOLDER);
-        }
-        let session_id = Some(session.id);
-        let title = session.title.clone();
         world
             .bedtime_mut()
-            .open_panel_at(
-                (
-                    CelesteChatPanel {
-                        thread_id: thread.get(),
-                        session_id,
-                        title: title.clone(),
-                    },
-                    ChatState::new(thread, session_id, title),
-                ),
-                Placement::In(area),
-            )
+            .open_panel_at(panel.clone(), Placement::In(area))
             .unwrap_or(Entity::PLACEHOLDER)
     })
 }
@@ -163,7 +137,7 @@ fn draw_list(
         context: _,
     }: ViewUi<CelesteListState>,
     panels: Query<&CelestePanel>,
-    chats: Query<(&CelesteChatPanel, &ChatState)>,
+    chats: Query<&ChatState>,
     connection: Option<Res<CelesteConnection>>,
 ) {
     let saved = panels.get(panel).cloned().unwrap_or_default();
@@ -264,11 +238,7 @@ fn draw_list(
                             } else if state.sessions.is_empty() && state.filter.is_empty() {
                                 ui.add_space(Space::Lg.px(ui));
                                 ui.add(Text::new("No sessions yet in this folder.").muted().wrap());
-                                ui.add(
-                                    Text::small("Choose New chat to start one.")
-                                        .muted()
-                                        .wrap(),
-                                );
+                                ui.add(Text::small("Choose New chat to start one.").muted().wrap());
                             } else {
                                 if state.sessions.len() >= 5 || !state.filter.is_empty() {
                                     ui.add(
@@ -304,8 +274,8 @@ fn draw_list(
                                                 let mut needs_approval = false;
                                                 let mut busy = false;
                                                 let mut running_workers = 0usize;
-                                                for (chat, chat_state) in chats.iter() {
-                                                    if chat.session_id == Some(session.id) {
+                                                for chat_state in chats.iter() {
+                                                    if chat_state.session_id == Some(session.id) {
                                                         needs_approval |=
                                                             !chat_state.approvals.is_empty();
                                                         busy |= chat_state.busy();
@@ -326,11 +296,13 @@ fn draw_list(
                                                     .add(row)
                                                     .interact(egui::Sense::click_and_drag());
                                                 if response.drag_started()
-                                                    && session.main_thread_id.is_some()
+                                                    && let Some(thread) = session.main_thread_id
                                                 {
                                                     response.dnd_set_drag_payload(
                                                         PanelFactoryPayload::new(session_factory(
-                                                            session.clone(),
+                                                            thread,
+                                                            session.id,
+                                                            session.title.clone(),
                                                         )),
                                                     );
                                                 }
@@ -532,10 +504,10 @@ fn apply_intent(world: &mut World, panel: Entity, cwd: &std::path::Path, intent:
             // Close our sockets first: the server refuses to delete a session
             // with a thread still open, and retries briefly while they detach.
             let chats: Vec<(Entity, ThreadId)> = world
-                .query::<(Entity, &CelesteChatPanel, &ChatState)>()
+                .query::<(Entity, &ChatState)>()
                 .iter(world)
-                .filter(|(_, panel, _)| panel.session_id == Some(id))
-                .map(|(entity, _, state)| (entity, state.thread_id))
+                .filter(|(_, state)| state.session_id == Some(id))
+                .map(|(entity, state)| (entity, state.thread_id))
                 .collect();
             for (chat, thread) in chats {
                 let _ = world

@@ -1,23 +1,18 @@
-# Bedfont
+# Space Mono (Default)
 
-Bedfont is bEd's application-facing alias for unmodified Nordwand Mono 1.3.3,
-by Tanguy VIVIER. Original font metadata and filenames remain intact.
+bEd's **Default** family embeds four unmodified static faces from Space Mono
+1.003 by the Space Mono Project Authors.
 
-- Source: https://github.com/tywr/Nordwand-Mono/releases/tag/1.3.3
-- Archive: https://github.com/tywr/Nordwand-Mono/releases/download/1.3.3/NordwandMono-TTF.zip
-- Archive SHA-256: `d9955d0b1b924e11fd822ceb23986a1253d83b00d9e66aa97c6439c6ccfb8913`
-- `NordwandMono-Regular.ttf` SHA-256: `d2fcf9df86a6fb93274ad76d1f8261d6dce8250d781aeaef1c41c2f9d8df8fbd`
-- `NordwandMono-Bold.ttf` SHA-256: `9ca68a6b7fbc4ef00a2dd989c2d2143f8cb8e0eb328c484469513f68c844e5e4`
-- License: [SIL Open Font License 1.1](NordwandMono-OFL.txt), retained from
-  https://raw.githubusercontent.com/tywr/Nordwand-Mono/1.3.3/LICENSE-FONT.txt
-
-Only regular and bold are embedded. UI retains egui's bundled Unicode fallbacks;
-the host application owns installed font selection. bEd packages include this
-record and the original font license in their notices.
+- Source: https://github.com/googlefonts/spacemono
+- `SpaceMono-Regular.ttf` SHA-256: `508a2a382b46a55be24d9edb70ce7d59be695cd5808e641fda24c40864b0d5d2`
+- `SpaceMono-Bold.ttf` SHA-256: `35da133403a96d2972f91744f4e8dd3f3d0155e6b9aedbaf14266efa58c12d2d`
+- `SpaceMono-Italic.ttf` SHA-256: `15f752f8031f2517d240ea5f54d07ed1a0040d051072245d733f029a4de6c320`
+- `SpaceMono-BoldItalic.ttf` SHA-256: `b7fb2fb5a8d7b0ddd6b9d89d6ff5980da87dc36e0178b95551bd337dac554f0d`
+- License: [SIL Open Font License 1.1](SpaceMono-OFL.txt), from `OFL.txt`.
 
 # DejaVu Sans Mono (symbol fallback)
 
-Unmodified DejaVu Sans Mono 2.37, placed after Bedfont and Hack and ahead of
+Unmodified DejaVu Sans Mono 2.37, placed after Space Mono and Hack and ahead of
 egui's emoji fonts. It draws dingbats and other symbols the text fonts lack,
 such as TUI spinner stars (`✢ ✶ ✻ ✽`) and check marks (`✓ ✗`).
 

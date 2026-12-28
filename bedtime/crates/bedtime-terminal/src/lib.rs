@@ -10,7 +10,6 @@ mod process_title;
 mod shell;
 pub mod shell_bridge;
 mod sprites;
-mod status;
 pub mod terminal;
 pub mod terminal_input;
 pub mod terminal_links;
@@ -109,10 +108,6 @@ impl Plugin for TerminalPlugin {
                     .in_set(TerminalSystems::Update),
             )
             .add_systems(Last, shell::shutdown.after(bevy::app::OnAppExitSystems));
-        {
-            use bedtime_workbench::status::StatusAppExt;
-            app.add_panel_status::<TerminalPanel>(status::item);
-        }
     }
 }
 
@@ -298,21 +293,6 @@ impl TerminalPanel {
     /// hidden view may retain an older viewport until it is drawn again.
     pub fn snapshot(&self) -> &Arc<TerminalSnapshot> {
         &self.snapshot
-    }
-
-    /// The shell's name, once started.
-    pub fn shell_name(&self) -> Option<&str> {
-        Some(self.runtime.as_ref()?.pty.shell_name())
-    }
-
-    /// What's running in the foreground (the shell when idle), as the PTY
-    /// worker last observed it: reading it never queries the OS.
-    pub fn foreground_process_name(&self) -> Option<String> {
-        self.runtime
-            .as_ref()?
-            .pty
-            .foreground_process_name()
-            .filter(|name| !name.is_empty())
     }
 
     pub fn error(&self) -> Option<&str> {

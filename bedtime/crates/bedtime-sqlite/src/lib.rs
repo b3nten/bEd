@@ -28,7 +28,6 @@ use std::{
 
 pub mod db;
 pub mod grid;
-pub mod status;
 pub use db::{
     Browse, Column, Database, Edit, ForeignKey, Index, Input, Interrupter, Kind, Object, Outcome,
     PAGE_ROWS, Page, RESULT_ROWS, RowKey, RowKeys, Schema, Sort, Value,
@@ -54,10 +53,6 @@ impl Plugin for SqlitePlugin {
             .register_format_detector(|path| db::is_database(path).then_some(SQLITE))
             .register_viewer::<DatabaseFile, SqlitePanel>("Database")
             .formats([SQLITE]);
-        {
-            use bedtime_workbench::status::StatusAppExt;
-            app.add_panel_status::<SqlitePanel>(status::item);
-        }
     }
 }
 
@@ -215,38 +210,6 @@ impl Drop for Query {
         {
             interrupt.interrupt();
         }
-    }
-}
-
-impl SqlitePanel {
-    /// What the database holds, once read.
-    pub fn schema(&self) -> Option<&Schema> {
-        self.state.schema.as_ref()?.as_ref().ok()
-    }
-
-    /// What the last run of Query came to.
-    pub fn outcome(&self) -> Option<&Result<Outcome, String>> {
-        self.state.query.outcome.as_ref()
-    }
-
-    /// The rows showing, once read.
-    pub fn page(&self) -> Option<&Page> {
-        self.state.page.as_ref()?.as_ref().ok()
-    }
-
-    /// Which rows `page` was read for: its table, filter, sort and page.
-    pub fn page_for(&self) -> Option<&Browse> {
-        self.state.page_for.as_ref()
-    }
-
-    /// The database can't be changed (the file or its folder isn't writable).
-    pub fn read_only(&self) -> bool {
-        self.state.read_only
-    }
-
-    /// Query's statements are running.
-    pub fn running(&self) -> bool {
-        self.state.query.running.is_some()
     }
 }
 

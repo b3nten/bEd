@@ -7,6 +7,7 @@ use crate::{
     thread::AcpThread,
     worker::ApprovalMode,
 };
+use bedtime_ui::BuiltinIcon;
 use bedtime_workbench::status::{PanelStatus, Tone};
 use bevy::prelude::*;
 
@@ -23,10 +24,12 @@ pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
         return;
     };
 
-    for (tone, text, tooltip) in summarize(thread, connection) {
-        let piece = status.add(tone, text);
+    for (icon, tone, text, tooltip) in summarize(thread, connection) {
+        let item = status.item(icon);
+        item.text(text);
+        item.tone(tone);
         if let Some(tip) = tooltip {
-            piece.tooltip(tip);
+            item.tooltip(tip);
         }
     }
 }
@@ -34,21 +37,31 @@ pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
 fn summarize(
     thread: &AcpThread,
     connection: &AcpConnection,
-) -> Vec<(Tone, String, Option<String>)> {
+) -> Vec<(BuiltinIcon, Tone, String, Option<String>)> {
     let mut pieces = Vec::new();
 
     match &connection.status {
         ConnectionStatus::Connecting => {
-            pieces.push((Tone::Weak, "connecting…".to_owned(), None));
+            pieces.push((
+                BuiltinIcon::RefreshCw,
+                Tone::Weak,
+                "connecting…".to_owned(),
+                None,
+            ));
         }
         ConnectionStatus::Error(err) => {
-            pieces.push((Tone::Error, "disconnected".to_owned(), Some(err.clone())));
+            pieces.push((
+                BuiltinIcon::CircleAlert,
+                Tone::Error,
+                "disconnected".to_owned(),
+                Some(err.clone()),
+            ));
         }
         ConnectionStatus::Connected => {
             if let Some(model) = thread.model_name() {
-                pieces.push((Tone::Weak, model, None));
+                pieces.push((BuiltinIcon::Bot, Tone::Weak, model, None));
             } else if let Some(info) = &connection.agent_info {
-                pieces.push((Tone::Weak, info.clone(), None));
+                pieces.push((BuiltinIcon::Bot, Tone::Weak, info.clone(), None));
             }
         }
         ConnectionStatus::Idle => {}
@@ -56,6 +69,7 @@ fn summarize(
 
     if thread.approval_mode == ApprovalMode::AutoApprove {
         pieces.push((
+            BuiltinIcon::CircleAlert,
             Tone::Warning,
             "auto-approve".to_owned(),
             Some("Tool calls are automatically approved".to_owned()),
@@ -63,7 +77,7 @@ fn summarize(
     }
 
     if let Some(usage) = &thread.usage {
-        pieces.push((Tone::Weak, format_usage(usage), None));
+        pieces.push((BuiltinIcon::Layers, Tone::Weak, format_usage(usage), None));
     }
 
     let pending_perms = thread.pending_permissions.len();
@@ -73,9 +87,14 @@ fn summarize(
         } else {
             format!("{pending_perms} permissions needed")
         };
-        pieces.push((Tone::Warning, label, None));
+        pieces.push((BuiltinIcon::Lock, Tone::Warning, label, None));
     } else if thread.streaming {
-        pieces.push((Tone::Normal, "working…".to_owned(), None));
+        pieces.push((
+            BuiltinIcon::RefreshCw,
+            Tone::Normal,
+            "working…".to_owned(),
+            None,
+        ));
     }
 
     pieces
@@ -92,8 +111,8 @@ mod tests {
         thread.approval_mode = ApprovalMode::AutoApprove;
 
         let pieces = summarize(&thread, &connection);
-        let texts: Vec<&str> = pieces.iter().map(|(_, t, _)| t.as_str()).collect();
+        let texts: Vec<&str> = pieces.iter().map(|(_, _, t, _)| t.as_str()).collect();
         assert_eq!(texts, ["connecting…", "auto-approve"]);
-        assert_eq!(pieces[1].0, Tone::Warning);
+        assert_eq!(pieces[1].1, Tone::Warning);
     }
 }

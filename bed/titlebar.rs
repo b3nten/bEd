@@ -1,9 +1,7 @@
 //! The titlebar: the menu, where the platform has no native menu bar or
 //! `WindowMenu` asks for it too (one button, or the bar, as `CompactMenu`
 //! says), and the tool buttons that open (or drag out) panels.
-mod horizon;
 use bedtime::file_explorer::FileExplorer;
-use bedtime::ui::UiComponent as _;
 use bedtime::ui::{BuiltinIcon, Icon, IconSource, Tip, UiContext, UiFrame, egui};
 use bedtime::workbench::{
     Action, ActionId, BedtimeWorldExt as _, InvocationContext, LayoutSurface, PanelFactory, Show,
@@ -86,7 +84,7 @@ pub fn fit(world: &mut World) {
 #[derive(Resource)]
 pub struct TitlebarIcons {
     menu: Handle<Icon>,
-    celeste: Handle<Icon>,
+    pub(crate) celeste: Handle<Icon>,
 }
 
 impl FromWorld for TitlebarIcons {
@@ -106,7 +104,6 @@ impl FromWorld for TitlebarIcons {
 /// The menu, if it's drawn in the window, then the tools.
 pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
     let root = world.get_resource::<StandardMenus>().map(|menus| menus.bar);
-    let mut left_edge = ui.available_rect_before_wrap().left();
     if let (Some(root), Some(style)) = (root, menu_style(world)) {
         let result = match style {
             MenuStyle::Button => {
@@ -120,12 +117,9 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
                 left.add_space(4.0);
                 left.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
                 let icon = world.resource::<TitlebarIcons>().menu.clone();
-                let result =
-                    draw_menu_button(&mut context.frame(&mut left), world, root, |frame| {
-                        menu_button(frame, &icon)
-                    });
-                left_edge = left.min_rect().right();
-                result
+                draw_menu_button(&mut context.frame(&mut left), world, root, |frame| {
+                    menu_button(frame, &icon)
+                })
             }
             MenuStyle::Bar => {
                 // Inset like the panels below it.
@@ -156,9 +150,6 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
         tool::<bedtime::terminal::TerminalPanel>(ui, world, context, BuiltinIcon::Terminal);
         let angel = world.resource::<TitlebarIcons>().celeste.clone();
         tool::<crate::celeste::CelestePanel>(ui, world, context, angel);
-        let mut space = ui.available_rect_before_wrap();
-        space.min.x = space.left().max(left_edge);
-        horizon::Horizon::draw(ui, world, context, space);
     });
 }
 

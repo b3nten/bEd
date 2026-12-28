@@ -1,6 +1,7 @@
-//! Typography: the bundled Bedfont, the theme's font family, explicit fallback
-//! fonts, real italic / bold-italic faces, and (with the `system-fonts`
-//! feature) installed family discovery plus on-demand system glyph fallback.
+//! Typography: the bundled Default (Space Mono with real regular, bold,
+//! italic and bold-italic faces), the theme's font family, explicit fallback
+//! fonts, and (with the `system-fonts` feature) installed family discovery plus
+//! on-demand system glyph fallback.
 //!
 //! The UI runtime applies fonts itself: when a context first draws, when the
 //! theme's `font_family` or `fallback_fonts` change, and when an uncovered
@@ -16,13 +17,19 @@ mod macos;
 #[cfg(feature = "system-fonts")]
 pub use installed::{InstalledFamily, InstalledFonts};
 
-pub const DEFAULT_FAMILY: &str = "Bedfont";
+/// bEd's application-facing name for the bundled Space Mono family.
+pub const DEFAULT_FAMILY: &str = "Default";
+
+const BOLD_FACE: &str = "Default-Bold";
+const ITALIC_FACE: &str = "Default-Italic";
+const BOLD_ITALIC_FACE: &str = "Default-BoldItalic";
 
 const BOLD_FAMILY: &str = "Monospace Bold";
 const ITALIC_FAMILY: &str = "Monospace Italic";
 const BOLD_ITALIC_FAMILY: &str = "Monospace Bold Italic";
 
-/// The bold companion to `FontId::monospace`, installed by UI.
+/// The bold companion to `FontId::monospace`, registered when the active font
+/// provides a real bold face or variation axis.
 pub fn monospace_bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(BOLD_FAMILY.into()))
 }
@@ -39,68 +46,38 @@ pub fn monospace_bold_italic(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(BOLD_ITALIC_FAMILY.into()))
 }
 
-/// Resolve `(font_id, faux_italics)` for a text run.
+/// Resolve the `FontId` for a text run.
 ///
 /// Uses the active font's real Bold, Italic, and Bold-Italic faces when
-/// registered, avoiding egui's bitmap-quad shear. Falls back to `italics: true`
-/// only when italic is requested and no real italic face is available.
-/// Custom named families (e.g. a font viewer preview) are left untouched.
-pub fn styled(ctx: &egui::Context, base: FontId, bold: bool, italic: bool) -> (FontId, bool) {
-    let is_bold_family = matches!(&base.family, FontFamily::Name(n) if n.as_ref() == BOLD_FAMILY);
-    let is_italic_family =
-        matches!(&base.family, FontFamily::Name(n) if n.as_ref() == ITALIC_FAMILY);
-    let is_bold_italic_family =
-        matches!(&base.family, FontFamily::Name(n) if n.as_ref() == BOLD_ITALIC_FAMILY);
-
-    // Leave caller-specific named families (such as FontPanel previews) alone.
-    if matches!(base.family, FontFamily::Name(_))
-        && !is_bold_family
-        && !is_italic_family
-        && !is_bold_italic_family
-    {
-        return (base, italic);
-    }
-
-    let want_bold = bold || is_bold_family || is_bold_italic_family;
-    let want_italic = italic || is_italic_family || is_bold_italic_family;
-    if !want_bold && !want_italic {
-        return (base, false);
-    }
-
+/// registered, never egui's synthetic bitmap-quad shear. Absent styles are
+/// ignored; when both bold and italic are requested but no bold-italic face is
+/// registered, prefers bold, then italic. Custom named families (e.g. a font
+/// viewer preview) are left untouched.
+pub fn styled(ctx: &egui::Context, base: FontId, bold: bool, italic: bool) -> FontId {
+    let (bold, italic) = match &base.family {
+        FontFamily::Name(name) => match name.as_ref() {
+            BOLD_FAMILY => (true, italic),
+            ITALIC_FAMILY => (bold, true),
+            BOLD_ITALIC_FAMILY => (true, true),
+            _ => return base,
+        },
+        _ if !bold && !italic => return base,
+        _ => (bold, italic),
+    };
     let size = base.size;
     ctx.fonts(|fonts| {
         let families = &fonts.definitions().families;
-        let has_bold = families.contains_key(&FontFamily::Name(BOLD_FAMILY.into()));
-        let has_italic = families.contains_key(&FontFamily::Name(ITALIC_FAMILY.into()));
-        let has_bold_italic = families.contains_key(&FontFamily::Name(BOLD_ITALIC_FAMILY.into()));
-
-        match (want_bold, want_italic) {
-            (true, true) => {
-                if has_bold_italic {
-                    (monospace_bold_italic(size), false)
-                } else if has_bold {
-                    (monospace_bold(size), true)
-                } else if has_italic {
-                    (monospace_italic(size), false)
-                } else {
-                    (base, true)
-                }
-            }
-            (true, false) => {
-                if has_bold {
-                    (monospace_bold(size), false)
-                } else {
-                    (base, false)
-                }
-            }
-            (false, true) => {
-                if has_italic {
-                    (monospace_italic(size), false)
-                } else {
-                    (base, true)
-                }
-            }
-            (false, false) => (base, false),
+        let available = |id: &FontId| families.contains_key(&id.family);
+        if bold && italic && available(&monospace_bold_italic(size)) {
+            monospace_bold_italic(size)
+        } else if bold && available(&monospace_bold(size)) {
+            monospace_bold(size)
+        } else if italic && available(&monospace_italic(size)) {
+            monospace_italic(size)
+        } else if matches!(base.family, FontFamily::Name(_)) {
+            FontId::monospace(size)
+        } else {
+            base
         }
     })
 }
@@ -109,7 +86,7 @@ pub fn styled(ctx: &egui::Context, base: FontId, bold: bool, italic: bool) -> (F
 #[derive(Clone, Debug)]
 pub struct PrimaryFaces {
     pub regular: Arc<FontData>,
-    pub bold: Arc<FontData>,
+    pub bold: Option<Arc<FontData>>,
     pub italic: Option<Arc<FontData>>,
     pub bold_italic: Option<Arc<FontData>>,
 }
@@ -125,22 +102,30 @@ pub struct FallbackFaces {
 }
 
 /// Symbol fallback: dingbats (spinner stars, check marks) and other symbols
-/// none of Bedfont or egui's text fonts have.
+/// none of Default or egui's text fonts have.
 const SYMBOLS: &str = "DejaVu Sans Mono";
 
-/// Bedfont (bundled Nordwand Mono) regular/bold, retaining egui's Unicode
-/// fallbacks, with DejaVu Sans Mono ahead of egui's emoji fonts so symbols
-/// they share draw monospaced.
+/// Default (bundled Space Mono) regular, bold, italic, and bold-italic,
+/// retaining egui's Unicode fallbacks, with DejaVu Sans Mono ahead of egui's
+/// emoji fonts so symbols they share draw monospaced.
 pub fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     for (name, bytes) in [
         (
             DEFAULT_FAMILY,
-            include_bytes!("../assets/fonts/NordwandMono-Regular.ttf").as_slice(),
+            include_bytes!("../assets/fonts/SpaceMono-Regular.ttf").as_slice(),
         ),
         (
-            "Bedfont-Bold",
-            include_bytes!("../assets/fonts/NordwandMono-Bold.ttf").as_slice(),
+            BOLD_FACE,
+            include_bytes!("../assets/fonts/SpaceMono-Bold.ttf").as_slice(),
+        ),
+        (
+            ITALIC_FACE,
+            include_bytes!("../assets/fonts/SpaceMono-Italic.ttf").as_slice(),
+        ),
+        (
+            BOLD_ITALIC_FACE,
+            include_bytes!("../assets/fonts/SpaceMono-BoldItalic.ttf").as_slice(),
         ),
         (
             SYMBOLS,
@@ -161,17 +146,26 @@ pub fn definitions() -> FontDefinitions {
         fallbacks.insert(emoji, SYMBOLS.into());
     }
     let mut bold = fonts.families[&FontFamily::Monospace].clone();
-    bold.insert(0, "Bedfont-Bold".into());
-    fonts.families.insert(monospace_bold(1.0).family, bold);
+    bold.insert(0, BOLD_FACE.into());
+    fonts
+        .families
+        .insert(monospace_bold(1.0).family, bold.clone());
+    let mut italic = fonts.families[&FontFamily::Monospace].clone();
+    italic.insert(0, ITALIC_FACE.into());
+    fonts.families.insert(monospace_italic(1.0).family, italic);
+    bold.insert(0, BOLD_ITALIC_FACE.into());
+    fonts
+        .families
+        .insert(monospace_bold_italic(1.0).family, bold);
     fonts
 }
 
-/// Build `FontDefinitions` from an optional primary family (otherwise Bedfont)
+/// Build `FontDefinitions` from an optional primary family (otherwise Default)
 /// and any explicit user-configured fallback families.
 ///
-/// Explicit fallbacks sit directly after the primary font (ahead of Bedfont
+/// Explicit fallbacks sit directly after the primary font (ahead of Default
 /// when using an installed primary, or ahead of Hack/DejaVu when using
-/// Bedfont) so user-chosen symbol/Nerd fonts win cleanly.
+/// Default) so user-chosen symbol/Nerd fonts win cleanly.
 pub fn build(primary: Option<PrimaryFaces>, fallbacks: &[FallbackFaces]) -> FontDefinitions {
     let mut fonts = definitions();
 
@@ -179,7 +173,6 @@ pub fn build(primary: Option<PrimaryFaces>, fallbacks: &[FallbackFaces]) -> Font
         fonts
             .font_data
             .insert("Primary Regular".into(), primary.regular);
-        fonts.font_data.insert("Primary Bold".into(), primary.bold);
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
             fonts
                 .families
@@ -187,38 +180,50 @@ pub fn build(primary: Option<PrimaryFaces>, fallbacks: &[FallbackFaces]) -> Font
                 .unwrap()
                 .insert(0, "Primary Regular".into());
         }
-        fonts
-            .families
-            .get_mut(&monospace_bold(1.0).family)
-            .unwrap()
-            .insert(0, "Primary Bold".into());
 
+        let bold_family = monospace_bold(1.0).family;
+        if let Some(bold) = primary.bold {
+            fonts.font_data.insert("Primary Bold".into(), bold);
+            let chain = fonts.families.get_mut(&bold_family).unwrap();
+            chain.insert(0, "Primary Regular".into());
+            chain.insert(0, "Primary Bold".into());
+        } else {
+            fonts.families.remove(&bold_family);
+        }
+
+        let italic_family = monospace_italic(1.0).family;
         if let Some(italic) = primary.italic {
             fonts.font_data.insert("Primary Italic".into(), italic);
-            let mut chain = fonts.families[&FontFamily::Monospace].clone();
-            chain[0] = "Primary Italic".into();
-            fonts.families.insert(monospace_italic(1.0).family, chain);
+            let chain = fonts.families.get_mut(&italic_family).unwrap();
+            chain.insert(0, "Primary Regular".into());
+            chain.insert(0, "Primary Italic".into());
+        } else {
+            fonts.families.remove(&italic_family);
         }
+
+        let bold_italic_family = monospace_bold_italic(1.0).family;
         if let Some(bold_italic) = primary.bold_italic {
             fonts
                 .font_data
                 .insert("Primary Bold Italic".into(), bold_italic);
-            let mut chain = fonts.families[&monospace_bold(1.0).family].clone();
-            chain[0] = "Primary Bold Italic".into();
-            fonts
-                .families
-                .insert(monospace_bold_italic(1.0).family, chain);
+            let has_bold = fonts.font_data.contains_key("Primary Bold");
+            let chain = fonts.families.get_mut(&bold_italic_family).unwrap();
+            chain.insert(0, "Primary Regular".into());
+            if has_bold {
+                chain.insert(0, "Primary Bold".into());
+            }
+            chain.insert(0, "Primary Bold Italic".into());
+        } else {
+            fonts.families.remove(&bold_italic_family);
         }
     }
 
     // Insert explicit fallbacks right after index 0 (the primary font, whether
-    // installed or Bedfont), preserving the user's configured order.
+    // installed or Default), preserving the user's configured order.
     let mut insert_at = 1_usize;
     for (idx, fb) in fallbacks.iter().enumerate() {
         let reg_key = format!("Fallback {idx} Regular: {}", fb.name);
-        fonts
-            .font_data
-            .insert(reg_key.clone(), fb.regular.clone());
+        fonts.font_data.insert(reg_key.clone(), fb.regular.clone());
 
         let bold_key = if let Some(bold) = &fb.bold {
             let key = format!("Fallback {idx} Bold: {}", fb.name);
@@ -240,6 +245,8 @@ pub fn build(primary: Option<PrimaryFaces>, fallbacks: &[FallbackFaces]) -> Font
             let key = format!("Fallback {idx} Bold Italic: {}", fb.name);
             fonts.font_data.insert(key.clone(), bold_italic.clone());
             key
+        } else if fb.bold.is_some() {
+            bold_key.clone()
         } else {
             italic_key.clone()
         };
@@ -267,13 +274,13 @@ pub fn build(primary: Option<PrimaryFaces>, fallbacks: &[FallbackFaces]) -> Font
     fonts
 }
 
-/// Bedfont's definitions with `regular` and `bold` in front: they draw what
-/// they cover, Bedfont and egui's fallbacks the rest.
+/// Default's definitions with `regular` and `bold` in front: they draw what
+/// they cover, Default and egui's fallbacks the rest.
 pub fn with_primary(regular: Arc<FontData>, bold: Arc<FontData>) -> FontDefinitions {
     build(
         Some(PrimaryFaces {
             regular,
-            bold,
+            bold: Some(bold),
             italic: None,
             bold_italic: None,
         }),
@@ -334,7 +341,7 @@ pub(crate) fn should_ignore_fallback(ch: char) -> bool {
     )
 }
 
-/// The definitions for `family` (`None` or Bedfont: the bundled fonts) plus
+/// The definitions for `family` (`None` or Default: the bundled fonts) plus
 /// any explicit `fallbacks`. Returns `None` while installed fonts are still
 /// being discovered so the current fonts stay usable until discovery finishes.
 pub(crate) fn resolve(
@@ -376,18 +383,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn symbol_fallback_covers_tui_spinners_after_bedfont_and_hack() {
-        let monospace = &definitions().families[&FontFamily::Monospace];
+    fn symbol_fallback_covers_tui_spinners_after_default_and_hack() {
+        let defs = definitions();
+        let monospace = &defs.families[&FontFamily::Monospace];
         let at = |name: &str| monospace.iter().position(|n| n == name).unwrap();
-        assert!(at("Hack") < at(SYMBOLS) && at(SYMBOLS) < at("NotoEmoji-Regular"));
+        assert!(
+            at(DEFAULT_FAMILY) < at("Hack")
+                && at("Hack") < at(SYMBOLS)
+                && at(SYMBOLS) < at("NotoEmoji-Regular")
+        );
 
         let context = egui::Context::default();
-        context.set_fonts(definitions());
+        context.set_fonts(defs);
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             // epaint's `has_glyph` is false for anything Hack draws, since
             // Hack also owns the replacement glyph; compare meshes instead.
             ui.ctx().fonts_mut(|fonts| {
-                for font in [FontId::monospace(14.0), monospace_bold(14.0)] {
+                for font in [
+                    FontId::monospace(14.0),
+                    monospace_bold(14.0),
+                    monospace_italic(14.0),
+                    monospace_bold_italic(14.0),
+                ] {
                     let mut mesh = |ch: char| {
                         let galley = fonts.layout_no_wrap(
                             ch.to_string(),
@@ -401,6 +418,8 @@ mod tests {
                     for ch in "·✢✳✶✻✽✓✗✘".chars() {
                         assert_ne!(mesh(ch), replacement, "{ch} missing from {font:?}");
                     }
+                    // Space Mono does not cover ✙; bundled DejaVu does.
+                    assert_ne!(mesh('✙'), replacement, "✙ missing from {font:?}");
                 }
             });
         });
@@ -408,26 +427,48 @@ mod tests {
     }
 
     #[test]
-    fn regular_and_bold_have_matching_monospace_metrics_and_distinct_glyphs() {
+    fn four_styles_have_matching_monospace_metrics_and_distinct_glyphs() {
         let context = egui::Context::default();
         context.set_fonts(definitions());
         let mut output = context.run_ui(egui::RawInput::default(), |ui| {
             ui.ctx().fonts_mut(|fonts| {
                 for size in [12.0, 13.5, 24.0] {
-                    let regular = FontId::monospace(size);
-                    let bold = monospace_bold(size);
-                    assert_eq!(fonts.row_height(&regular), fonts.row_height(&bold));
-                    for ch in ['M', 'i', '0', ' '] {
-                        assert_eq!(
-                            fonts.glyph_width(&regular, ch),
-                            fonts.glyph_width(&bold, ch)
+                    let styles = [
+                        FontId::monospace(size),
+                        monospace_bold(size),
+                        monospace_italic(size),
+                        monospace_bold_italic(size),
+                    ];
+                    let regular = styles[0].clone();
+                    let height = fonts.row_height(&regular);
+                    let regular_size = fonts
+                        .layout_no_wrap("Bold".into(), regular.clone(), egui::Color32::WHITE)
+                        .size();
+                    let mut meshes = Vec::new();
+                    for style in &styles {
+                        assert_eq!(fonts.row_height(style), height);
+                        for ch in ['M', 'i', '0', ' '] {
+                            assert_eq!(
+                                fonts.glyph_width(style, ch),
+                                fonts.glyph_width(&regular, ch)
+                            );
+                        }
+                        let galley = fonts.layout_no_wrap(
+                            "Bold".into(),
+                            style.clone(),
+                            egui::Color32::WHITE,
                         );
+                        assert_eq!(galley.size(), regular_size);
+                        meshes.push(galley.rows[0].visuals.mesh.clone());
                     }
-                    let regular =
-                        fonts.layout_no_wrap("Bold".into(), regular, egui::Color32::WHITE);
-                    let bold = fonts.layout_no_wrap("Bold".into(), bold, egui::Color32::WHITE);
-                    assert_eq!(regular.size(), bold.size());
-                    assert_ne!(regular.rows[0].visuals.mesh, bold.rows[0].visuals.mesh);
+                    for i in 0..meshes.len() {
+                        for j in (i + 1)..meshes.len() {
+                            assert_ne!(
+                                meshes[i], meshes[j],
+                                "styles {i} and {j} must draw distinct glyphs"
+                            );
+                        }
+                    }
                 }
             });
         });
@@ -435,49 +476,107 @@ mod tests {
     }
 
     #[test]
-    fn styled_uses_real_italic_when_registered_and_faux_when_absent() {
-        let regular = Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/NordwandMono-Regular.ttf"
-        )));
-        let bold = Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/NordwandMono-Bold.ttf"
-        )));
-
-        // Without italic faces (Bedfont default): italic falls back to faux slant.
+    fn styled_uses_real_styles_and_ignores_absent_ones() {
+        // Default bundled font: all four real styles are registered, with no
+        // synthetic shear.
         let ctx = egui::Context::default();
         ctx.set_fonts(definitions());
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let (font, faux) = styled(ui.ctx(), FontId::monospace(13.5), false, true);
-            assert_eq!(font, FontId::monospace(13.5));
-            assert!(faux);
-            let (font, faux) = styled(ui.ctx(), FontId::monospace(13.5), true, true);
-            assert_eq!(font, monospace_bold(13.5));
-            assert!(faux);
+            let regular = FontId::monospace(13.5);
+            assert_eq!(styled(ui.ctx(), regular.clone(), false, false), regular);
+            assert_eq!(
+                styled(ui.ctx(), regular.clone(), true, false),
+                monospace_bold(13.5)
+            );
+            assert_eq!(
+                styled(ui.ctx(), regular.clone(), false, true),
+                monospace_italic(13.5)
+            );
+            assert_eq!(
+                styled(ui.ctx(), regular.clone(), true, true),
+                monospace_bold_italic(13.5)
+            );
+            // Upgrading an already-bold or already-italic base.
+            assert_eq!(
+                styled(ui.ctx(), monospace_bold(18.0), false, true),
+                monospace_bold_italic(18.0)
+            );
+            assert_eq!(
+                styled(ui.ctx(), monospace_italic(18.0), true, false),
+                monospace_bold_italic(18.0)
+            );
+            // Custom named families (e.g. a font viewer preview) are untouched.
+            let custom = FontId::new(13.5, FontFamily::Name("Preview".into()));
+            assert_eq!(styled(ui.ctx(), custom.clone(), true, true), custom);
         });
         output.textures_delta.clear();
 
-        // With real italic and bold-italic faces: faux slant is disabled.
+        // Regular + bold only: italic is ignored, and bold-italic prefers bold.
+        let mut defs = definitions();
+        defs.families.remove(&monospace_italic(1.0).family);
+        defs.families.remove(&monospace_bold_italic(1.0).family);
         let ctx = egui::Context::default();
-        ctx.set_fonts(build(
+        ctx.set_fonts(defs);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let regular = FontId::monospace(13.5);
+            assert_eq!(styled(ui.ctx(), regular.clone(), false, true), regular);
+            assert_eq!(
+                styled(ui.ctx(), regular.clone(), true, true),
+                monospace_bold(13.5)
+            );
+        });
+        output.textures_delta.clear();
+
+        // Regular + italic only: bold is ignored, and bold-italic prefers italic.
+        let mut defs = definitions();
+        defs.families.remove(&monospace_bold(1.0).family);
+        defs.families.remove(&monospace_bold_italic(1.0).family);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(defs);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let regular = FontId::monospace(13.5);
+            assert_eq!(styled(ui.ctx(), regular.clone(), true, false), regular);
+            assert_eq!(
+                styled(ui.ctx(), regular.clone(), true, true),
+                monospace_italic(13.5)
+            );
+        });
+        output.textures_delta.clear();
+
+        // Installed regular with no style faces: bundled style families are
+        // removed, so requested styles are ignored rather than borrowed from
+        // Default.
+        let regular = Arc::new(FontData::from_static(include_bytes!(
+            "../assets/fonts/SpaceMono-Regular.ttf"
+        )));
+        let defs = build(
             Some(PrimaryFaces {
-                regular: regular.clone(),
-                bold: bold.clone(),
-                italic: Some(regular.clone()),
-                bold_italic: Some(bold.clone()),
+                regular,
+                bold: None,
+                italic: None,
+                bold_italic: None,
             }),
             &[],
-        ));
+        );
+        assert!(!defs.families.contains_key(&monospace_bold(1.0).family));
+        assert!(!defs.families.contains_key(&monospace_italic(1.0).family));
+        assert!(
+            !defs
+                .families
+                .contains_key(&monospace_bold_italic(1.0).family)
+        );
+        let ctx = egui::Context::default();
+        ctx.set_fonts(defs);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let (font, faux) = styled(ui.ctx(), FontId::monospace(13.5), false, true);
-            assert_eq!(font, monospace_italic(13.5));
-            assert!(!faux);
-            let (font, faux) = styled(ui.ctx(), FontId::monospace(13.5), true, true);
-            assert_eq!(font, monospace_bold_italic(13.5));
-            assert!(!faux);
-            // Upgrading an already-bold base (like a Markdown heading) to bold-italic.
-            let (font, faux) = styled(ui.ctx(), monospace_bold(18.0), false, true);
-            assert_eq!(font, monospace_bold_italic(18.0));
-            assert!(!faux);
+            let regular = FontId::monospace(13.5);
+            for (bold, italic) in [(true, false), (false, true), (true, true)] {
+                assert_eq!(styled(ui.ctx(), regular.clone(), bold, italic), regular);
+            }
+            // A caller-provided absent style family falls back to monospace.
+            assert_eq!(
+                styled(ui.ctx(), monospace_bold(13.5), false, false),
+                regular
+            );
         });
         output.textures_delta.clear();
     }
@@ -487,19 +586,31 @@ mod tests {
         let sym = Arc::new(FontData::from_static(include_bytes!(
             "../assets/fonts/DejaVuSansMono.ttf"
         )));
-        let defs = build(
-            None,
-            &[FallbackFaces {
-                name: "Custom".into(),
-                regular: sym,
-                bold: None,
-                italic: None,
-                bold_italic: None,
-            }],
-        );
-        let mono = &defs.families[&FontFamily::Monospace];
-        assert_eq!(mono[0], DEFAULT_FAMILY);
-        assert!(mono[1].contains("Custom"));
-        assert!(mono.iter().position(|n| n == "Hack").unwrap() > 1);
+        let fallback = |name: &str| FallbackFaces {
+            name: name.into(),
+            regular: sym.clone(),
+            bold: None,
+            italic: None,
+            bold_italic: None,
+        };
+        let defs = build(None, &[fallback("First"), fallback("Second")]);
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            let chain = &defs.families[&family];
+            assert_eq!(chain[0], DEFAULT_FAMILY);
+            assert!(chain[1].contains("First"));
+            assert!(chain[2].contains("Second"));
+            assert!(chain.iter().position(|n| n == "Hack").unwrap() > 2);
+        }
+        for family in [
+            monospace_bold(1.0).family,
+            monospace_italic(1.0).family,
+            monospace_bold_italic(1.0).family,
+        ] {
+            let chain = &defs.families[&family];
+            assert!(chain[0].starts_with(DEFAULT_FAMILY));
+            assert!(chain[1].contains("First"));
+            assert!(chain[2].contains("Second"));
+            assert!(chain.iter().position(|n| n == "Hack").unwrap() > 2);
+        }
     }
 }

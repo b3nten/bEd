@@ -830,7 +830,8 @@ mod tests {
 #[cfg(feature = "ui")]
 pub fn status_item(world: &World, status: &mut crate::status::GlobalStatus) {
     if let Some(workspace) = world.get_resource::<Workspace>() {
-        status.text(workspace.name());
-        status.row("Folder", workspace.root.display().to_string());
+        let item = status.item(bedtime_ui::BuiltinIcon::Folder);
+        item.text(workspace.name());
+        item.row("Folder", workspace.root.display().to_string());
     }
 }

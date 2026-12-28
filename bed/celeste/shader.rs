@@ -26,7 +26,7 @@ use bevy_egui::{EguiTextureHandle, EguiUserTextures, render::egui_pass};
 
 use crate::celeste::ambient::{self, AmbientMood};
 use crate::celeste::chat::CelesteChatPanel;
-use crate::celeste::state::ChatState;
+use crate::celeste::state::{ChatLink, ChatState, ChatView};
 
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 pub const HALO_HEIGHT_FRACTION: f32 = 0.50;
@@ -165,13 +165,13 @@ pub(crate) fn sync_halos(world: &mut World) {
         .is_none_or(|policy| policy.enabled);
 
     let panels: Vec<(Entity, AmbientMood, UVec2, f32)> = world
-        .query::<(Entity, &ChatState)>()
+        .query::<(Entity, &ChatView, &ChatLink)>()
         .iter(world)
-        .map(|(entity, state)| {
-            let mood = ambient::mood_for(state);
+        .filter_map(|(entity, state, link)| {
+            let mood = ambient::mood_for(world.get::<ChatState>(link.0)?);
             let desired = state.halo_band_px.max(UVec2::new(64, 32));
             let scale = state.halo_scale.max(1.0);
-            (entity, mood, desired, scale)
+            Some((entity, mood, desired, scale))
         })
         .collect();
 

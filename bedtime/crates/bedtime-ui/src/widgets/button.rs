@@ -206,7 +206,7 @@ impl egui::Widget for Button {
             } else {
                 egui::Stroke::NONE
             };
-            let (text_font, faux_italics) = crate::fonts::styled(
+            let text_font = crate::fonts::styled(
                 ui.ctx(),
                 egui::FontId::proportional(font_size),
                 false,
@@ -217,7 +217,6 @@ impl egui::Widget for Button {
                 egui::TextFormat {
                     font_id: text_font,
                     color: egui::Color32::PLACEHOLDER,
-                    italics: faux_italics,
                     strikethrough: line,
                     ..Default::default()
                 },

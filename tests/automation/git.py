@@ -40,6 +40,8 @@ with tempfile.TemporaryDirectory() as folder:
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.email", "bed@example.com")
     git(root, "config", "user.name", "bed")
+    git(root, "config", "core.hooksPath", ".git/hooks")
+    git(root, "config", "commit.gpgsign", "false")
     (root / "notes.txt").write_text("one\ntwo\nthree\nfour\nfive\n")
     git(root, "add", ".")
     git(root, "commit", "-q", "-m", "first")
@@ -96,8 +98,18 @@ with tempfile.TemporaryDirectory() as folder:
         bed.type("Shout two")
         until(bed, lambda: bed.exists("Commit Staged") and not bed.find("Commit Staged").get("disabled"),
               "Commit Staged is ready")
+        # A hook failure shows the diagnostic and keeps the draft for retry.
+        hook = root / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\necho 'Check the formatting' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        bed.click(bed.find("Commit Staged"))
+        until(bed, lambda: bed.exists("Copy error") and bed.exists("Check the formatting"),
+              "the hook's output can be copied")
+        assert git(root, "log", "-1", "--format=%s").strip() == "first"
+        hook.unlink()
         bed.click(bed.find("Commit Staged"))
         until(bed, lambda: "Shout two" in git(root, "log", "--oneline", "-1"), "it's committed")
+        until(bed, lambda: not bed.exists("Copy error"), "the old error is gone")
         assert "new.txt" in git(root, "status", "--porcelain"), "the untracked file is left alone"
         assert not bed.status()["errors"], bed.status()["errors"]
 
@@ -111,3 +123,25 @@ with tempfile.TemporaryDirectory() as folder:
         until(bed, lambda: {"notes.txt", "new.txt"} <= set(git(root, "diff", "--cached", "--name-only").split()),
               "both files are staged")
         assert not bed.status()["errors"], bed.status()["errors"]
+
+        # Resolving every conflict with ours leaves nothing staged, but a
+        # merge commit is still required. The panel must offer Continue.
+        git(root, "commit", "-qm", "More work")
+        git(root, "switch", "-qc", "other")
+        (root / "conflict.txt").write_text("theirs\n")
+        git(root, "add", "conflict.txt")
+        git(root, "commit", "-qm", "Theirs")
+        git(root, "switch", "-q", "main")
+        (root / "conflict.txt").write_text("ours\n")
+        git(root, "add", "conflict.txt")
+        git(root, "commit", "-qm", "Ours")
+        merge = subprocess.run(["git", "merge", "other"], cwd=root, capture_output=True)
+        assert merge.returncode == 1, merge
+        git(root, "checkout", "--ours", "conflict.txt")
+        git(root, "add", "conflict.txt")
+        assert not git(root, "status", "--porcelain")
+        until(bed, lambda: bed.exists("Continue") and not bed.find("Continue").get("disabled"),
+              "the merge can finish without staged files")
+        bed.click(bed.find("Continue"))
+        until(bed, lambda: len(git(root, "log", "-1", "--format=%P").split()) == 2,
+              "the merge has two parents")

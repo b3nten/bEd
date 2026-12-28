@@ -394,6 +394,89 @@ fn conflicted(repo: &Repo, rebase: bool) {
 }
 
 #[test]
+fn a_merge_with_no_tree_changes_still_finishes() {
+    let repo = Repo::new();
+    conflicted(&repo, false);
+    repo.git(&["checkout", "--ours", "a.txt"]);
+    repo.git(&["add", "a.txt"]);
+    let status = repo.status();
+    assert_eq!(status.operation, RepositoryOperation::Merge);
+    assert!(status.entries.is_empty());
+    repo.run(Operation::Continue);
+    assert_eq!(repo.status().operation, RepositoryOperation::None);
+    assert!(
+        repo.command(&["rev-parse", "--verify", "HEAD^2"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn reviewed_commit_checks_index_content_modes_and_head_but_not_worktree_edits() {
+    let repo = Repo::new();
+    repo.initial();
+    let commit = Operation::Commit {
+        mode: CommitMode::Commit,
+        message: "Reviewed".into(),
+    };
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reviewed = |status: &Status| {
+        bedtime_git::execute_with_cancel(&repo.0, &commit, &cancel, Some(&status.index_snapshot))
+    };
+    repo.write("a.txt", b"first");
+    repo.git(&["add", "a.txt"]);
+    let first = repo.status();
+    repo.write("a.txt", b"second");
+    repo.git(&["add", "a.txt"]);
+    let second = repo.status();
+    assert_eq!(first.entries, second.entries);
+    assert_eq!(reviewed(&first).unwrap_err().kind, ErrorKind::Stale);
+    repo.git(&["update-index", "--chmod=+x", "a.txt"]);
+    assert_eq!(reviewed(&second).unwrap_err().kind, ErrorKind::Stale);
+    repo.git(&["update-index", "--chmod=-x", "a.txt"]);
+    repo.write("external", b"unrelated");
+    repo.git(&["add", "external"]);
+    repo.git(&["commit", "-m", "External commit", "--", "external"]);
+    assert_eq!(repo.status().entries, second.entries);
+    assert_eq!(reviewed(&second).unwrap_err().kind, ErrorKind::Stale);
+    let current = repo.status();
+    repo.write("a.txt", b"local");
+    repo.write("other", b"unrelated");
+    reviewed(&current).unwrap();
+    assert_eq!(repo.git(&["show", "HEAD:a.txt"]).stdout, b"second");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hidden_staged_path_blocks_committing_visible_files_too() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = Repo::new();
+    repo.write("visible", b"ok");
+    repo.git(&["add", "visible"]);
+    // APFS doesn't accept arbitrary bytes in a name. Git's index does.
+    let oid = String::from_utf8(repo.git(&["rev-parse", ":visible"]).stdout).unwrap();
+    let result = Command::new("git")
+        .current_dir(&repo.0)
+        .args(["update-index", "--add", "--cacheinfo", "100644", oid.trim()])
+        .arg(std::ffi::OsStr::from_bytes(b"hidden-\xff"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let status = repo.status();
+    assert_eq!((status.hidden, status.hidden_staged), (1, 1));
+    let error = execute(
+        &repo.0,
+        &Operation::Commit {
+            mode: CommitMode::Commit,
+            message: "Visible only".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(error.message.contains("UTF-8"));
+    assert!(repo.status().head.is_none());
+}
+
+#[test]
 fn merge_conflicts_require_explicit_marker_free_resolution() {
     let repo = Repo::new();
     conflicted(&repo, false);
@@ -1052,4 +1135,442 @@ fn a_diverged_pull_says_so_and_pulls_with_a_chosen_strategy() {
     assert_eq!((status.ahead, status.behind), (1, 0));
     assert!(repo.0.join("remote.txt").exists() && repo.0.join("local.txt").exists());
     let _ = fs::remove_dir_all(remote);
+}
+
+#[test]
+fn staging_a_group_skips_staged_deletions_without_widening_the_selection() {
+    let repo = Repo::new();
+    repo.initial();
+    fs::remove_file(repo.0.join("a.txt")).unwrap();
+    let deletion = Operation::Stage {
+        paths: vec!["a.txt".into()],
+    };
+    repo.run(deletion.clone());
+    repo.write("unrelated", b"leave out");
+    repo.run(deletion); // nothing left to add is not an instruction to add everything
+    repo.write("new file", b"replacement");
+    repo.run(Operation::Stage {
+        paths: vec!["a.txt".into(), "new file".into(), "new file".into()],
+    });
+    repo.run(Operation::Commit {
+        mode: CommitMode::Commit,
+        message: "Replace a".into(),
+    });
+    assert_eq!(
+        repo.git(&["ls-tree", "--name-only", "HEAD"]).stdout,
+        b"new file\n"
+    );
+    assert_eq!(repo.status().entries[0].path, "unrelated");
+}
+
+#[test]
+fn staging_does_not_mask_a_real_pathspec_error() {
+    let repo = Repo::new();
+    repo.write("new.txt", b"new file");
+    let error = execute(
+        &repo.0,
+        &Operation::Stage {
+            paths: vec!["missing".into(), "new.txt".into()],
+        },
+    )
+    .unwrap_err();
+    assert!(
+        error.message.contains("git add") && error.message.contains("Refresh"),
+        "{error}"
+    );
+    assert!(error.output.contains("missing"));
+    assert!(repo.git(&["ls-files"]).stdout.is_empty());
+}
+
+#[test]
+fn restaging_a_rename_only_adds_the_destination() {
+    let repo = Repo::new();
+    repo.initial();
+    repo.git(&["mv", "a.txt", "b.txt"]);
+    let stage = Operation::Stage {
+        paths: vec!["b.txt".into()],
+    };
+    for i in 0..2 {
+        if i == 1 {
+            repo.write("a.txt", b"unrelated\n");
+        }
+        let text = format!("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n{i}\n");
+        repo.write("b.txt", text.as_bytes());
+        repo.run(stage.clone());
+        assert_eq!(repo.git(&["show", ":b.txt"]).stdout, text.as_bytes());
+        assert!(!repo.command(&["show", ":a.txt"]).status.success());
+    }
+}
+
+#[test]
+fn staging_a_recreated_file_sees_both_status_records() {
+    let repo = Repo::new();
+    repo.initial();
+    repo.git(&["rm", "a.txt"]);
+    repo.write("a.txt", b"new content");
+    repo.run(Operation::Stage {
+        paths: vec!["a.txt".into()],
+    });
+    assert_eq!(repo.git(&["show", ":a.txt"]).stdout, b"new content");
+}
+
+#[cfg(unix)]
+fn executable(repo: &Repo, path: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    repo.write(path, script.as_bytes());
+    fs::set_permissions(repo.0.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(all(unix, feature = "workbench"))]
+#[test]
+fn hooks_find_tools_on_the_login_path() {
+    // Start with a fresh shell_environment cache without changing any other
+    // test's environment. Only the login shell knows the helper's directory.
+    const CHILD: &str = "BED_GIT_TEST_LOGIN_BIN";
+    if std::env::var_os(CHILD).is_none() {
+        let repo = Repo::new();
+        executable(
+            &repo,
+            "login",
+            "#!/bin/sh\nexport PATH=\"$BED_GIT_TEST_LOGIN_BIN:$PATH\"\nexec /bin/sh -c \"$4\"\n",
+        );
+        executable(
+            &repo,
+            "bed-test-hook-tool",
+            "#!/bin/sh\necho 'helper ran' >&2\n",
+        );
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "hooks_find_tools_on_the_login_path",
+                "--nocapture",
+            ])
+            .env("SHELL", repo.0.join("login"))
+            .env(CHILD, &repo.0)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let repo = Repo::new();
+    repo.write("a.txt", b"file");
+    repo.git(&["add", "a.txt"]);
+    executable(
+        &repo,
+        ".git/hooks/pre-commit",
+        "#!/bin/sh\nbed-test-hook-tool\n",
+    );
+    let Output::Done { output } = repo.run(Operation::Commit {
+        mode: CommitMode::Commit,
+        message: "Check hook".into(),
+    }) else {
+        panic!()
+    };
+    assert!(output.contains("helper ran"), "{output}");
+}
+
+#[cfg(unix)]
+#[test]
+fn verbose_successful_hook_does_not_turn_a_commit_into_a_failure() {
+    let repo = Repo::new();
+    repo.write("a.txt", b"file");
+    repo.git(&["add", "a.txt"]);
+    executable(
+        &repo,
+        ".git/hooks/pre-commit",
+        "#!/bin/sh\nhead -c 17000000 /dev/zero >&2\necho 'checks passed' >&2\n",
+    );
+    let Output::Done { output } = repo.run(Operation::Commit {
+        mode: CommitMode::Commit,
+        message: "Verbose checks".into(),
+    }) else {
+        panic!()
+    };
+    assert!(output.starts_with("[earlier output omitted]"));
+    assert!(output.ends_with("checks passed"));
+    assert!(repo.status().head.is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_hooks_keep_the_actionable_tail_and_never_bypass_checks() {
+    let repo = Repo::new();
+    repo.write("a.txt", b"file");
+    repo.git(&["add", "a.txt"]);
+    executable(
+        &repo,
+        ".git/hooks/pre-commit",
+        "#!/bin/sh\nhead -c 300000 /dev/zero | tr '\\000' x >&2\necho >&2\nbed-test-no-such-tool\n",
+    );
+    let commit = Operation::Commit {
+        mode: CommitMode::Commit,
+        message: "Not committed".into(),
+    };
+    let error = execute(&repo.0, &commit).unwrap_err();
+    assert!(
+        error.message.contains("git commit") && error.message.contains("PATH"),
+        "{}",
+        error.message
+    );
+    assert!(error.output.starts_with("[earlier output omitted]"));
+    assert!(error.output.contains("bed-test-no-such-tool"));
+    executable(&repo, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+    let error = execute(&repo.0, &commit).unwrap_err();
+    assert!(
+        error.message.contains("exit status") && error.message.contains("hook"),
+        "{error}"
+    );
+    assert!(repo.status().head.is_none());
+}
+
+#[test]
+fn added_and_deleted_sides_are_absent_not_empty_diffs() {
+    let repo = Repo::new();
+    repo.initial();
+    let original = b"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    fs::remove_file(repo.0.join("a.txt")).unwrap();
+    let unstaged = repo.diff("a.txt", DiffSide::Unstaged);
+    assert_eq!(unstaged.old_bytes, original);
+    assert!(unstaged.new_bytes.is_empty());
+    assert!(!unstaged.hunks.is_empty());
+    assert!(!unstaged.can_apply_hunks);
+    repo.run(Operation::Stage {
+        paths: vec!["a.txt".into()],
+    });
+    let staged = repo.diff("a.txt", DiffSide::Staged);
+    assert_eq!(staged.old_bytes, original);
+    assert!(staged.new_bytes.is_empty());
+    assert!(!staged.hunks.is_empty());
+    assert!(!staged.can_apply_hunks);
+    repo.run(Operation::Commit {
+        mode: CommitMode::Commit,
+        message: "Delete a".into(),
+    });
+    repo.write("added.txt", b"new\n");
+    repo.run(Operation::Stage {
+        paths: vec!["added.txt".into()],
+    });
+    let added = repo.diff("added.txt", DiffSide::Staged);
+    assert!(added.old_bytes.is_empty());
+    assert_eq!(added.new_bytes, b"new\n");
+    assert!(!added.hunks.is_empty());
+    assert!(!added.can_apply_hunks);
+}
+
+#[test]
+fn staged_deletion_and_untracked_replacement_have_separate_diffs() {
+    let repo = Repo::new();
+    repo.initial();
+    let original = b"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    repo.git(&["rm", "a.txt"]);
+    repo.write("a.txt", b"replacement\n");
+    let status = repo.status();
+    assert_eq!(
+        status
+            .entries
+            .iter()
+            .filter(|entry| entry.path == "a.txt")
+            .count(),
+        2
+    );
+    let staged = repo.diff("a.txt", DiffSide::Staged);
+    assert_eq!(staged.old_bytes, original);
+    assert!(staged.new_bytes.is_empty());
+    assert!(!staged.hunks.is_empty());
+    assert!(!staged.can_apply_hunks);
+    let unstaged = repo.diff("a.txt", DiffSide::Unstaged);
+    assert!(unstaged.old_bytes.is_empty());
+    assert_eq!(unstaged.new_bytes, b"replacement\n");
+    assert!(!unstaged.hunks.is_empty());
+    assert!(!unstaged.can_apply_hunks);
+}
+
+#[test]
+fn staged_deletion_does_not_read_an_ignored_replacement() {
+    let repo = Repo::new();
+    repo.initial();
+    repo.git(&["rm", "a.txt"]);
+    fs::create_dir_all(repo.0.join(".git/info")).unwrap();
+    fs::write(repo.0.join(".git/info/exclude"), b"a.txt\n").unwrap();
+    repo.write("a.txt", b"secret ignored replacement\n");
+    let status = repo.status();
+    assert!(
+        status
+            .entries
+            .iter()
+            .any(|entry| entry.path == "a.txt" && entry.index_status == 'D')
+    );
+    assert!(
+        !status
+            .entries
+            .iter()
+            .any(|entry| entry.path == "a.txt" && entry.index_status == '?')
+    );
+    let unstaged = repo.diff("a.txt", DiffSide::Unstaged);
+    assert!(unstaged.old_bytes.is_empty());
+    assert!(unstaged.new_bytes.is_empty());
+    assert!(unstaged.hunks.is_empty());
+    assert!(!unstaged.can_apply_hunks);
+}
+
+#[test]
+fn rename_diffs_use_old_path_only_on_the_staged_side() {
+    let repo = Repo::new();
+    repo.initial();
+    let original = b"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    repo.git(&["mv", "a.txt", "b.txt"]);
+    repo.write("b.txt", b"one\nTWO\nthree\nfour\nfive\nsix\nseven\neight\n");
+    let staged = repo.diff("b.txt", DiffSide::Staged);
+    assert_eq!(staged.old_path.as_deref(), Some("a.txt"));
+    assert_eq!(staged.old_bytes, original);
+    assert_eq!(staged.new_bytes, original);
+    assert!(!staged.can_apply_hunks);
+    let unstaged = repo.diff("b.txt", DiffSide::Unstaged);
+    assert!(unstaged.old_path.is_none());
+    assert_eq!(unstaged.old_bytes, original);
+    assert_eq!(
+        unstaged.new_bytes,
+        b"one\nTWO\nthree\nfour\nfive\nsix\nseven\neight\n"
+    );
+    assert!(unstaged.can_apply_hunks);
+    assert_eq!(unstaged.hunks.len(), 1);
+    repo.run(Operation::StageHunk {
+        path: "b.txt".into(),
+        snapshot: unstaged.snapshot,
+        hunk: 0,
+    });
+    assert_eq!(
+        repo.git(&["show", ":b.txt"]).stdout,
+        b"one\nTWO\nthree\nfour\nfive\nsix\nseven\neight\n"
+    );
+}
+
+#[test]
+fn copy_diffs_do_not_include_the_source_file() {
+    let repo = Repo::new();
+    repo.initial();
+    repo.git(&["config", "status.renames", "copies"]);
+    let changed = b"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n";
+    repo.write("a.txt", changed);
+    repo.write("b.txt", changed);
+    repo.run(Operation::Stage {
+        paths: vec!["a.txt".into(), "b.txt".into()],
+    });
+    let status = repo.status();
+    assert!(
+        status
+            .entries
+            .iter()
+            .any(|entry| entry.path == "b.txt" && entry.index_status == 'C'),
+        "{:?}",
+        status.entries
+    );
+    let staged = repo.diff("b.txt", DiffSide::Staged);
+    assert!(staged.old_path.is_none());
+    assert!(staged.old_bytes.is_empty());
+    assert_eq!(staged.new_bytes, changed);
+    assert_eq!(staged.hunks.len(), 1);
+    assert_eq!(
+        (staged.hunks[0].old_count, staged.hunks[0].new_count),
+        (0, 9)
+    );
+    assert!(!staged.can_apply_hunks);
+    repo.write(
+        "a.txt",
+        b"one\nAAA\nthree\nfour\nfive\nsix\nseven\neight\nnine\n",
+    );
+    repo.write(
+        "b.txt",
+        b"one\ntwo\nBBB\nfour\nfive\nsix\nseven\neight\nnine\n",
+    );
+    let unstaged = repo.diff("b.txt", DiffSide::Unstaged);
+    assert!(unstaged.old_path.is_none());
+    assert_eq!(unstaged.old_bytes, changed);
+    assert_eq!(
+        unstaged.new_bytes,
+        b"one\ntwo\nBBB\nfour\nfive\nsix\nseven\neight\nnine\n"
+    );
+    assert!(unstaged.can_apply_hunks);
+    assert_eq!(unstaged.hunks.len(), 1);
+    let lines = unstaged
+        .hunks
+        .iter()
+        .flat_map(|hunk| hunk.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(lines.contains("BBB") && !lines.contains("AAA"), "{lines}");
+}
+
+#[test]
+fn paths_outside_status_do_not_leak_into_diffs() {
+    let repo = Repo::new();
+    fs::create_dir_all(repo.0.join("dir")).unwrap();
+    repo.write("dir/tracked.txt", b"one\n");
+    repo.run(Operation::Stage { paths: vec![] });
+    repo.run(Operation::Commit {
+        mode: CommitMode::Commit,
+        message: "Tracked directory".into(),
+    });
+    repo.write("dir/tracked.txt", b"two\n");
+    repo.write("ignored.txt", b"secret\n");
+    fs::create_dir_all(repo.0.join(".git/info")).unwrap();
+    fs::write(repo.0.join(".git/info/exclude"), b"ignored.txt\n").unwrap();
+    for side in [DiffSide::Staged, DiffSide::Unstaged] {
+        let error = execute(
+            &repo.0,
+            &Operation::Diff {
+                path: "dir".into(),
+                side,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::InvalidInput);
+        let ignored = repo.diff("ignored.txt", side);
+        assert!(ignored.old_bytes.is_empty());
+        assert!(ignored.new_bytes.is_empty());
+        assert!(ignored.hunks.is_empty());
+    }
+}
+
+#[test]
+fn conflicted_diffs_keep_head_and_ours_sides() {
+    let repo = Repo::new();
+    conflicted(&repo, false);
+    let staged = repo.diff("a.txt", DiffSide::Staged);
+    assert_eq!(staged.old_bytes, b"current\n");
+    assert!(staged.new_bytes.is_empty());
+    assert!(staged.hunks.is_empty());
+    assert!(!staged.binary);
+    assert!(!staged.can_apply_hunks);
+    let unstaged = repo.diff("a.txt", DiffSide::Unstaged);
+    assert_eq!(unstaged.old_bytes, b"current\n");
+    assert_eq!(unstaged.new_bytes, fs::read(repo.0.join("a.txt")).unwrap());
+    assert!(!unstaged.binary);
+    assert!(!unstaged.can_apply_hunks);
+}
+
+#[test]
+fn diff_reports_git_failures_instead_of_empty_sides() {
+    let repo = Repo::new();
+    conflicted(&repo, false);
+    let hash = String::from_utf8(repo.git(&["rev-parse", "HEAD:a.txt"]).stdout).unwrap();
+    let hash = hash.trim();
+    let object = repo
+        .0
+        .join(".git/objects")
+        .join(&hash[..2])
+        .join(&hash[2..]);
+    fs::remove_file(&object).unwrap();
+    fs::write(&object, b"not a git object").unwrap();
+    let error = execute(
+        &repo.0,
+        &Operation::Diff {
+            path: "a.txt".into(),
+            side: DiffSide::Staged,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Failed);
+    assert!(error.message.contains("cat-file"), "{error}");
 }

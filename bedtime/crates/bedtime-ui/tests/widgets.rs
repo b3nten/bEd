@@ -164,6 +164,9 @@ fn a_text_field_is_one_control_tall_and_as_wide_as_asked() {
         let before = ui.min_rect().width();
         ui.add(TextField::new(&mut text).fill_width());
         assert!(ui.min_rect().width() >= before);
+        let heading_top = ui.cursor().top();
+        ui.add(TextField::new(&mut text).role(TextRole::Heading).width(200.0));
+        assert!(ui.cursor().top() - heading_top - spacing > Control::height(ui));
         assert_eq!(text, "hello", "drawing doesn't change the text");
     });
 }

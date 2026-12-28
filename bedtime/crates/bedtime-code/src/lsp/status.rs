@@ -4,6 +4,7 @@
 //! status, and what servers are working on, reported as status activity.
 use super::{DocumentServer, LanguageServer, ServerStatus};
 use crate::editor::EditorPanel;
+use bedtime_ui::BuiltinIcon;
 use bedtime_workbench::status::{GlobalStatus, PanelStatus, StatusActivity, Tone};
 use bevy::prelude::*;
 use std::time::Duration;
@@ -32,31 +33,29 @@ pub fn global_item(world: &World, status: &mut GlobalStatus) {
             }
         }
     }
-    status.icon(bedtime_ui::BuiltinIcon::Diagnostics);
-    status.heading("Language servers");
+    let item = status.item(BuiltinIcon::Diagnostics);
+    item.heading("Language servers");
     for (entity, server) in servers {
         let [errors, warnings] = counts.get(&entity).copied().unwrap_or_default();
         let problems = problems(errors, warnings);
         let name = server.name();
         match server.status() {
             ServerStatus::Starting => {
-                status.row(name, "starting").tone(Tone::Weak).busy();
-                status.refresh_after(Duration::from_millis(250));
+                item.row(name, "starting").tone(Tone::Weak);
+                item.refresh_after(Duration::from_millis(250));
             }
             ServerStatus::Ready => {
                 let (value, tone) = match problems {
                     Some((text, tone)) => (format!("ready, {text} in open files"), tone),
                     None => ("ready".to_owned(), Tone::Normal),
                 };
-                status.row(name, value).tone(tone);
+                item.row(name, value).tone(tone);
             }
             ServerStatus::Failed(error) => {
-                status
-                    .row(name, format!("failed: {error}"))
-                    .tone(Tone::Error);
+                item.row(name, format!("failed: {error}")).tone(Tone::Error);
             }
             ServerStatus::Stopped => {
-                status.row(name, "stopped").tone(Tone::Weak);
+                item.row(name, "stopped").tone(Tone::Weak);
             }
         }
     }
@@ -77,32 +76,48 @@ pub fn file_item(world: &World, panel: Entity, status: &mut PanelStatus) {
     };
     if let Some(report) = &connection.diagnostics {
         let [errors, warnings, ..] = report.counts();
-        if let Some((text, tone)) = problems(errors, warnings) {
-            status.add(tone, text);
+        if errors > 0 {
+            let item = status.item(BuiltinIcon::CircleAlert);
+            item.count(errors);
+            item.tone(Tone::Error);
+            item.tooltip(count_text(errors, "error"));
+        }
+        if warnings > 0 {
+            let item = status.item(BuiltinIcon::Diagnostics);
+            item.count(warnings);
+            item.tone(Tone::Warning);
+            item.tooltip(count_text(warnings, "warning"));
         }
     }
     if let Some(error) = &connection.error {
         let server = world
             .get::<LanguageServer>(connection.server)
             .map_or("language server", |server| server.name());
-        status
-            .warning(format!("{server} error"))
-            .tooltip(error.clone());
+        let item = status.item(BuiltinIcon::CircleAlert);
+        item.text(format!("{server} error"));
+        item.tone(Tone::Error);
+        item.tooltip(error.clone());
+    }
+}
+
+/// "1 error", "2 errors".
+fn count_text(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
     }
 }
 
 /// "2 errors, 1 warning", in the error colour if there are errors; nothing
 /// for none.
 fn problems(errors: usize, warnings: usize) -> Option<(String, Tone)> {
-    let count = |n: usize, what: &str| match n {
-        0 => None,
-        1 => Some(format!("1 {what}")),
-        n => Some(format!("{n} {what}s")),
-    };
-    let counts: Vec<String> = [count(errors, "error"), count(warnings, "warning")]
-        .into_iter()
-        .flatten()
-        .collect();
+    let mut counts = Vec::new();
+    if errors > 0 {
+        counts.push(count_text(errors, "error"));
+    }
+    if warnings > 0 {
+        counts.push(count_text(warnings, "warning"));
+    }
     if counts.is_empty() {
         return None;
     }
@@ -114,9 +129,9 @@ fn problems(errors: usize, warnings: usize) -> Option<(String, Tone)> {
     Some((counts.join(", "), tone))
 }
 
-/// What each server is working on, as status activity: its first progress
-/// report, or "loading" while it loads the project (it answers nothing
-/// then). Nothing for a server that's idle.
+/// What each server is working on, as status activity: "starting" while it
+/// starts, its first progress report, or "loading" while it loads the
+/// project (it answers nothing then). Nothing for a server that's idle.
 pub(super) fn report_activity(
     servers: Query<&LanguageServer>,
     activity: Option<ResMut<StatusActivity>>,
@@ -127,20 +142,23 @@ pub(super) fn report_activity(
     };
     let mut now = Vec::new();
     for server in &servers {
-        if server.status() != ServerStatus::Ready {
-            continue;
-        }
-        let state = server.activity();
-        let doing = match state.progress.first() {
-            Some(work) => Some(work.label()),
-            None if state
-                .project_status
-                .as_ref()
-                .is_some_and(|status| !status.quiescent) =>
-            {
-                Some("loading".to_owned())
+        let doing = match server.status() {
+            ServerStatus::Starting => Some("starting".to_owned()),
+            ServerStatus::Ready => {
+                let state = server.activity();
+                match state.progress.first() {
+                    Some(work) => Some(work.label()),
+                    None if state
+                        .project_status
+                        .as_ref()
+                        .is_some_and(|status| !status.quiescent) =>
+                    {
+                        Some("loading".to_owned())
+                    }
+                    None => None,
+                }
             }
-            None => None,
+            _ => None,
         };
         if let Some(doing) = doing {
             now.push(server.name().to_owned());

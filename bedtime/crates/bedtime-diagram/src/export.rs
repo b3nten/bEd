@@ -79,7 +79,7 @@ pub fn svg(elements: &[&Element], inks: &Inks, scale: f32) -> Option<String> {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="{} {} {} {}" font-family="Bedfont, ui-monospace, Menlo, Consolas, monospace">"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="{} {} {} {}" font-family="'Space Mono', ui-monospace, Menlo, Consolas, monospace">"#,
         number(area.w * scale),
         number(area.h * scale),
         number(area.x),

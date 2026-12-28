@@ -1,4 +1,4 @@
-use crate::{BuiltinIcon, IconSource, ambient, caret, motion, theme, tokens::*};
+use crate::{BuiltinIcon, IconSource, ambient, caret, fonts, motion, theme, tokens::*};
 
 /// A line of text to edit.
 ///
@@ -25,6 +25,7 @@ pub struct TextField<'a> {
     focus: bool,
     plain: bool,
     muted: bool,
+    role: TextRole,
     id: Option<egui::Id>,
     char_limit: usize,
     event_filter: Option<egui::EventFilter>,
@@ -48,6 +49,7 @@ impl<'a> TextField<'a> {
             focus: false,
             plain: false,
             muted: false,
+            role: TextRole::Body,
             id: None,
             char_limit: usize::MAX,
             event_filter: None,
@@ -137,6 +139,11 @@ impl<'a> TextField<'a> {
         self.muted = muted;
         self
     }
+    /// What its text is, as a size and weight (`TextRole::Heading` for a title).
+    pub fn role(mut self, role: TextRole) -> Self {
+        self.role = role;
+        self
+    }
     /// The id of its text, to ask after its focus from elsewhere
     /// (`memory.has_focus(id)`).
     pub fn id(mut self, id: egui::Id) -> Self {
@@ -153,9 +160,11 @@ impl<'a> TextField<'a> {
 impl egui::Widget for TextField<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let services = ambient::services(ui.ctx());
-        let font_size = Control::font(ui);
+        let font_size = self.role.size(ui);
         let padding = Control::padding(ui);
-        let height = self.height.unwrap_or_else(|| Control::height(ui));
+        let height = self
+            .height
+            .unwrap_or_else(|| (font_size * theme::LINE_HEIGHT).ceil() + 2.0 * padding.y);
         let available = ui.available_width();
         let width = if self.fill_width {
             super::fill_width(ui, ui.spacing().text_edit_width)
@@ -237,8 +246,14 @@ impl egui::Widget for TextField<'_> {
             at
         });
 
+        let font = fonts::styled(
+            ui.ctx(),
+            egui::FontId::proportional(font_size),
+            self.role.strong(),
+            false,
+        );
         let hint = egui::RichText::new(&self.hint)
-            .size(font_size)
+            .font(font.clone())
             .color(theme::color(p.muted));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -249,7 +264,6 @@ impl egui::Widget for TextField<'_> {
         if let Some(filter) = self.event_filter {
             edit = edit.event_filter(filter);
         }
-        let font = egui::FontId::proportional(font_size);
         let text_color = theme::color(if self.muted { p.muted } else { p.text });
         let (password, width) = (self.password, inner.width());
         let output = caret::text_edit(&mut child, id, &font, services.motion, |ui| {

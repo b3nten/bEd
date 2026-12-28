@@ -118,8 +118,12 @@ impl egui::Widget for Text {
         let theme = Theme::of(ui);
         let size = self.role.size(ui);
         let strong = self.strong.unwrap_or(self.role.strong());
-        let (font, faux_italics) =
-            fonts::styled(ui.ctx(), egui::FontId::proportional(size), strong, self.italic);
+        let font = fonts::styled(
+            ui.ctx(),
+            egui::FontId::proportional(size),
+            strong,
+            self.italic,
+        );
         let color = if self.muted {
             theme.palette.muted
         } else {
@@ -128,9 +132,6 @@ impl egui::Widget for Text {
         let mut text = egui::RichText::new(self.text)
             .font(font)
             .color(self.color.unwrap_or(theme::color(color)));
-        if faux_italics {
-            text = text.italics();
-        }
         if self.strikethrough {
             text = text.strikethrough();
         }

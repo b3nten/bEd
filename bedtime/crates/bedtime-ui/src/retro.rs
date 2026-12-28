@@ -138,26 +138,6 @@ pub(crate) fn well(painter: &Painter, rect: Rect, fill: Color32, edge: Color32) 
 
 const BAYER: [[usize; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
-/// Coarse grip in the unused part of a tab bar, never behind a label.
-pub(crate) fn grip(painter: &Painter, rect: Rect, ink: Color32) {
-    let cell = (rect.height() / 12.0).round().max(1.0);
-    let mut px = Pixels::default();
-    // Break up long bars: the check dissolves into widely spaced dots.
-    let columns = (rect.width() / cell) as usize;
-    let start = rect.left_center() - Vec2::Y * 2.5 * cell;
-    for x in 0..columns {
-        let fade = x as f32 / columns.min(100) as f32;
-        let density = (8.0 - 7.0 * fade).max(1.0) as usize;
-        for y in 0..5 {
-            if BAYER[y % 4][x % 4] < density {
-                let at = start + vec2(x as f32, y as f32) * cell;
-                px.block(Rect::from_min_size(at, Vec2::splat(cell)), ink);
-            }
-        }
-    }
-    px.paint(painter);
-}
-
 /// A selection cursor and a short ordered-dither fade, reading left to right.
 pub(crate) fn highlight(painter: &Painter, rect: Rect, fill: Color32, ink: Color32) {
     if !rect.is_positive() || fill == Color32::TRANSPARENT {

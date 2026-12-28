@@ -210,7 +210,7 @@ impl egui::Widget for ListRow {
         } else {
             egui::Stroke::NONE
         };
-        let (text_font, faux_italics) = crate::fonts::styled(
+        let text_font = crate::fonts::styled(
             ui.ctx(),
             egui::FontId::proportional(font_size),
             false,
@@ -221,7 +221,6 @@ impl egui::Widget for ListRow {
             egui::TextFormat {
                 font_id: text_font,
                 color: ink,
-                italics: faux_italics,
                 strikethrough: line,
                 ..Default::default()
             },

@@ -1,5 +1,5 @@
 //! Celeste chat in bEd: a panel listing the sessions in the open folder's
-//! Celeste workspace, and a chat panel per thread.
+//! Celeste workspace, and independent panels sharing one live state per thread.
 //!
 //! The panels draw from [`ChatState`] and [`CelesteListState`], and queue
 //! intents applied in [`drive`] (before panels draw each frame). A Celeste
@@ -24,7 +24,7 @@ pub use state::ChatState;
 pub use worker::{CelesteConnection, ServerStatus};
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bedtime::workbench::status::StatusAppExt as _;
 use bedtime::workbench::{
@@ -35,7 +35,7 @@ use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, Window};
 use celeste_client::{SessionInfo, ThreadId};
 
-use crate::celeste::state::{ChatState as ChatRuntime, Notice, SETTINGS_PENDING};
+use crate::celeste::state::{ChatLink, Notice, SETTINGS_PENDING};
 use crate::celeste::worker::{Event, Request};
 
 pub struct CelestePlugin;
@@ -47,42 +47,34 @@ impl Plugin for CelestePlugin {
             .register_action::<ToggleAutoApprove>()
             .register_type::<CelesteChatPanel>()
             .add_panel::<CelestePanel>()
-            .add_panel_status::<CelesteChatPanel>(status::item)
-            .add_panel_status::<CelestePanel>(status::list_item)
-            .init_resource::<OpenChats>()
+            .add_global_status(status::global_item)
             .add_systems(OnWorkspaceClose, close)
             .add_systems(PreUpdate, drive.before(bedtime::ui::UiSystems::Draw));
         shader::install(app);
     }
 }
 
-/// The chat panels that exist, so closing one detaches its live socket.
-#[derive(Resource, Default)]
-struct OpenChats(HashMap<Entity, ThreadId>);
-
 /// Drop the worker (cancelling it) when the workspace closes or switches.
 fn close(world: &mut World) {
     if world.get_resource::<CelesteConnection>().is_some() {
         world.remove_resource::<CelesteConnection>();
     }
-    world.resource_mut::<OpenChats>().0.clear();
 }
 
 /// Everything Celeste does each frame, before panels draw: start the worker
 /// when a Celeste panel appears, fold the worker's events into the panels,
-/// apply what the panels asked for, and keep the status bar current.
+/// and apply what the panels asked for.
 fn drive(world: &mut World) {
     let has_panels = world
         .query_filtered::<Entity, Or<(With<CelestePanel>, With<CelesteChatPanel>)>>()
         .iter(world)
         .next()
         .is_some();
+    reconcile_open_chats(world);
     if !has_panels {
         if world.get_resource::<CelesteConnection>().is_some() {
             world.remove_resource::<CelesteConnection>();
         }
-        world.resource_mut::<OpenChats>().0.clear();
-        status::activity(world);
         return;
     }
 
@@ -103,70 +95,48 @@ fn drive(world: &mut World) {
         dispatch(world, event);
     }
 
-    sync_restored(world);
     chat::apply_intents(world);
     list::apply_intents(world);
-    reconcile_open_chats(world);
     ensure_work(world);
     sync_titles(world);
     shader::sync_halos(world);
-    status::activity(world);
 }
 
-/// A restored panel's runtime component starts default; copy its saved
-/// fields in once.
-fn sync_restored(world: &mut World) {
-    let panels: Vec<(Entity, CelesteChatPanel)> = world
-        .query::<(Entity, &CelesteChatPanel)>()
-        .iter(world)
-        .map(|(entity, panel)| (entity, panel.clone()))
-        .collect();
-    for (entity, saved) in panels {
-        let thread = ThreadId(saved.thread_id);
-        if let Some(mut state) = world.get_mut::<ChatRuntime>(entity) {
-            if !state.initialized {
-                state.sync_from_panel(thread, saved.session_id, saved.title);
-            }
-        } else {
-            // Required components normally supply ChatState; if a restored
-            // panel somehow lacks it, give it the saved thread's runtime state.
-            world.entity_mut(entity).insert(ChatRuntime::new(
-                thread,
-                saved.session_id,
-                saved.title,
-            ));
-        }
-    }
-}
-
-/// Detach live sockets whose chat panel closed.
+/// Rebuild runtime links from persisted thread IDs. Only the last panel closing
+/// releases the live session, including when it was in an inactive layout.
 fn reconcile_open_chats(world: &mut World) {
-    let current: Vec<(Entity, ThreadId)> = world
+    let mut unused: HashMap<_, _> = world
         .query::<(Entity, &ChatState)>()
         .iter(world)
-        .map(|(entity, state)| (entity, state.thread_id))
+        .map(|(id, state)| (state.thread_id, id))
         .collect();
-    let live_threads: HashSet<ThreadId> = current.iter().map(|(_, thread)| *thread).collect();
-    let stale: Vec<ThreadId> = {
-        let open = world.resource::<OpenChats>();
-        let mut stale: Vec<ThreadId> = open
-            .0
-            .values()
-            .copied()
-            .filter(|thread| !live_threads.contains(thread))
-            .collect();
-        stale.sort();
-        stale.dedup();
-        stale
-    };
-    if !stale.is_empty()
-        && let Some(connection) = world.get_resource::<CelesteConnection>()
-    {
-        for thread_id in stale {
-            let _ = connection.send(Request::Detach { thread_id });
+    let panels: Vec<_> = world
+        .query::<(Entity, &CelesteChatPanel)>()
+        .iter(world)
+        .map(|(id, panel)| (id, ThreadId(panel.thread_id)))
+        .collect();
+    let mut used = HashMap::new();
+    for (panel, thread) in panels {
+        let entity = *used.entry(thread).or_insert_with(|| {
+            unused.remove(&thread).unwrap_or_else(|| {
+                let saved = world.get::<CelesteChatPanel>(panel).unwrap();
+                let state = ChatState::new(thread, saved.session_id, saved.title.clone());
+                world.spawn((state, bedtime::workbench::InWorkspace)).id()
+            })
+        });
+        if world
+            .get::<ChatLink>(panel)
+            .is_none_or(|link| link.0 != entity)
+        {
+            world.entity_mut(panel).insert(ChatLink(entity));
         }
     }
-    world.resource_mut::<OpenChats>().0 = current.into_iter().collect();
+    for (thread_id, entity) in unused {
+        if let Some(connection) = world.get_resource::<CelesteConnection>() {
+            let _ = connection.send(Request::Detach { thread_id });
+        }
+        world.despawn(entity);
+    }
 }
 
 /// Attach chat panels and load session lists once the server is ready.
@@ -244,11 +214,11 @@ fn ensure_work(world: &mut World) {
     }
 
     let chats: Vec<Entity> = world
-        .query_filtered::<Entity, With<CelesteChatPanel>>()
+        .query_filtered::<Entity, With<ChatState>>()
         .iter(world)
         .collect();
-    for panel in chats {
-        let needs = world.get::<ChatState>(panel).is_some_and(|state| {
+    for shared in chats {
+        let needs = world.get::<ChatState>(shared).is_some_and(|state| {
             !state.attach_requested
                 && !state.attached
                 && !state.attaching
@@ -256,7 +226,7 @@ fn ensure_work(world: &mut World) {
                 && state.attach_error.is_none()
         });
         if needs {
-            chat::request_attach(world, panel, &cwd);
+            chat::request_attach(world, shared, &cwd);
         }
     }
 }
@@ -264,9 +234,15 @@ fn ensure_work(world: &mut World) {
 /// Keep each panel's tab title and saved title in step with the thread.
 fn sync_titles(world: &mut World) {
     let panels: Vec<(Entity, String, String)> = world
-        .query::<(Entity, &ChatState, &CelesteChatPanel)>()
+        .query::<(Entity, &ChatLink, &CelesteChatPanel)>()
         .iter(world)
-        .map(|(entity, state, saved)| (entity, state.title.clone(), saved.title.clone()))
+        .filter_map(|(entity, link, saved)| {
+            Some((
+                entity,
+                world.get::<ChatState>(link.0)?.title.clone(),
+                saved.title.clone(),
+            ))
+        })
         .collect();
     for (panel, title, saved_title) in panels {
         let desired = if title.trim().is_empty() {
@@ -436,18 +412,20 @@ fn dispatch(world: &mut World, event: Event) {
                     }
                 }
                 if origin.is_none() {
-                    for (entity, mut state) in world
-                        .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                        .iter_mut(world)
+                    for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world)
                     {
-                        if state.new_thread_pending && state.session_id == Some(thread.session_id) {
-                            state.new_thread_pending = false;
-                            origin = Some(entity);
+                        if state.new_thread_pending.is_some()
+                            && state.session_id == Some(thread.session_id)
+                        {
+                            origin = state.new_thread_pending.take();
                             break;
                         }
                     }
                 }
-                let placement = origin.map(Placement::From).unwrap_or(Placement::Focused);
+                let placement = origin
+                    .filter(|&p| world.entities().contains(p))
+                    .map(Placement::From)
+                    .unwrap_or(Placement::Focused);
                 let opened = chat::open_chat(
                     world,
                     thread.id,
@@ -473,12 +451,8 @@ fn dispatch(world: &mut World, event: Event) {
                         shown = true;
                     }
                 }
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                    .iter_mut(world)
-                {
-                    if state.new_thread_pending {
-                        state.new_thread_pending = false;
+                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
+                    if state.new_thread_pending.take().is_some() {
                         state.error(format!("Couldn't start a thread: {error}"));
                         shown = true;
                     }
@@ -493,10 +467,7 @@ fn dispatch(world: &mut World, event: Event) {
         Event::Threads { session_id, result } => match result {
             Ok(mut threads) => {
                 threads.sort_by_key(|thread| Reverse(thread.id));
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                    .iter_mut(world)
-                {
+                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
                     if state.session_id != Some(session_id) {
                         continue;
                     }
@@ -508,10 +479,7 @@ fn dispatch(world: &mut World, event: Event) {
                 }
             }
             Err(error) => {
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                    .iter_mut(world)
-                {
+                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
                     if state.session_id == Some(session_id) {
                         state.error(format!("Couldn't load threads: {error}"));
                     }
@@ -572,10 +540,7 @@ fn dispatch(world: &mut World, event: Event) {
                     )));
                 }
                 // The chats we detached to delete can reconnect.
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                    .iter_mut(world)
-                {
+                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
                     if state.session_id == Some(session_id) {
                         state.deleting = false;
                         state.attached = false;
@@ -596,10 +561,7 @@ fn dispatch(world: &mut World, event: Event) {
                         "Couldn't change the session: {error}"
                     )));
                 }
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                    .iter_mut(world)
-                {
+                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
                     if state.session_id == Some(session_id) {
                         let previous = state.auto_approve_previous.take();
                         if let (Some(session), Some(previous)) = (state.session.as_mut(), previous)
@@ -642,10 +604,7 @@ fn dispatch(world: &mut World, event: Event) {
                     close_chat_panel(world, panel);
                 }
                 update_session_everywhere(world, &session);
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                    .iter_mut(world)
-                {
+                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
                     if state.session_id == Some(session.id) {
                         state.threads.retain(|thread| thread.id != thread_id);
                         state.session = Some(session.clone());
@@ -658,10 +617,7 @@ fn dispatch(world: &mut World, event: Event) {
             }
             Err(error) => {
                 let mut found = false;
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut ChatState), With<CelesteChatPanel>>()
-                    .iter_mut(world)
-                {
+                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
                     if state.thread_id == thread_id {
                         found = true;
                         state.deleting = false;
@@ -703,15 +659,17 @@ fn dispatch(world: &mut World, event: Event) {
                 let origin = world
                     .query::<(Entity, &mut ChatState)>()
                     .iter_mut(world)
-                    .find_map(|(entity, mut state)| {
-                        if state.thread_id == parent && state.fork_pending {
-                            state.fork_pending = false;
-                            Some(entity)
+                    .find_map(|(_, mut state)| {
+                        if state.thread_id == parent {
+                            state.fork_pending.take()
                         } else {
                             None
                         }
                     });
-                let placement = origin.map(Placement::From).unwrap_or(Placement::Focused);
+                let placement = origin
+                    .filter(|&p| world.entities().contains(p))
+                    .map(Placement::From)
+                    .unwrap_or(Placement::Focused);
                 let opened = chat::open_chat(
                     world,
                     thread.id,
@@ -728,8 +686,7 @@ fn dispatch(world: &mut World, event: Event) {
             Err(error) => {
                 let mut found = false;
                 for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
-                    if state.thread_id == parent && state.fork_pending {
-                        state.fork_pending = false;
+                    if state.thread_id == parent && state.fork_pending.take().is_some() {
                         state.error(format!("Couldn't fork the thread: {error}"));
                         found = true;
                     }
@@ -896,66 +853,82 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restored_chat_panels_copy_their_saved_thread() {
-        let mut world = World::new();
-        let restored = world
-            .spawn(CelesteChatPanel {
-                thread_id: 42,
-                session_id: Some(7),
-                title: "Saved chat".into(),
-            })
-            .id();
-        let live = world
-            .spawn((
-                CelesteChatPanel {
-                    thread_id: 42,
-                    session_id: Some(7),
-                    title: "Saved chat".into(),
-                },
-                ChatRuntime::new(ThreadId(9), Some(8), "Live chat".into()),
-            ))
-            .id();
-
-        // A restored panel's required ChatState starts default and hasn't
-        // copied the saved panel's fields yet.
-        let state = world.get::<ChatRuntime>(restored).unwrap();
-        assert!(!state.initialized);
-        assert_eq!(state.thread_id, ThreadId::FIRST);
-        assert!(state.session_id.is_none());
-
-        sync_restored(&mut world);
-
-        let state = world.get::<ChatRuntime>(restored).unwrap();
-        assert!(state.initialized);
-        assert_eq!(state.thread_id, ThreadId(42));
-        assert_eq!(state.session_id, Some(7));
-        assert_eq!(state.title, "Saved chat");
-
-        // An already live panel is left alone.
-        let state = world.get::<ChatRuntime>(live).unwrap();
-        assert_eq!(state.thread_id, ThreadId(9));
-        assert_eq!(state.session_id, Some(8));
-        assert_eq!(state.title, "Live chat");
+    fn clicking_a_thread_reuses_only_a_panel_in_the_active_layout() {
+        let mut app = App::new();
+        app.add_plugins(bedtime::workbench::AppCorePlugins);
+        let world = app.world_mut();
+        let first = world.bedtime_mut().layouts_mut().create("First").unwrap();
+        let second = world.bedtime_mut().layouts_mut().create("Second").unwrap();
+        let open = |world: &mut World| {
+            chat::open_chat(
+                world,
+                ThreadId(7),
+                Some(3),
+                "Chat".into(),
+                Placement::Focused,
+            )
+            .unwrap()
+        };
+        world.bedtime_mut().layouts_mut().activate(first).unwrap();
+        let a = open(world);
+        assert_eq!(open(world), a);
+        world.bedtime_mut().layouts_mut().activate(second).unwrap();
+        let b = open(world);
+        assert_ne!(a, b);
+        assert_eq!(open(world), b);
+        reconcile_open_chats(world);
+        assert_eq!(
+            world.get::<ChatLink>(a).unwrap().0,
+            world.get::<ChatLink>(b).unwrap().0
+        );
     }
 
     #[test]
-    fn a_restored_panel_without_chat_state_gets_its_saved_thread() {
+    fn dropping_a_session_creates_another_panel_instead_of_moving_the_first() {
+        let mut app = App::new();
+        app.add_plugins(bedtime::workbench::AppCorePlugins);
+        let world = app.world_mut();
+        let layout = world.bedtime_mut().layouts_mut().create("Test").unwrap();
+        world.bedtime_mut().layouts_mut().activate(layout).unwrap();
+        let area = world.bedtime().layouts().destination_area(layout).unwrap();
+        let factory = list::session_factory(ThreadId(7), 3, "Chat".into());
+        let a = (factory.create)(world, area);
+        let b = (factory.create)(world, area);
+        assert_ne!(a, b);
+        reconcile_open_chats(world);
+        assert_eq!(
+            world.get::<ChatLink>(a).unwrap().0,
+            world.get::<ChatLink>(b).unwrap().0
+        );
+    }
+
+    #[test]
+    fn panels_share_one_thread_until_the_last_closes() {
+        use state::ChatView;
         let mut world = World::new();
-        let panel = world
-            .spawn(CelesteChatPanel {
-                thread_id: 5,
-                session_id: Some(3),
-                title: "Restored".into(),
-            })
-            .id();
-        world.entity_mut(panel).remove::<ChatRuntime>();
-
-        sync_restored(&mut world);
-
-        let state = world.get::<ChatRuntime>(panel).unwrap();
-        assert!(state.initialized);
-        assert_eq!(state.thread_id, ThreadId(5));
+        let saved = CelesteChatPanel {
+            thread_id: 7,
+            session_id: Some(3),
+            title: "Restored".into(),
+        };
+        let a = world.spawn(saved.clone()).id();
+        reconcile_open_chats(&mut world);
+        let thread = world.get::<ChatLink>(a).unwrap().0;
+        let mut state = world.get_mut::<ChatState>(thread).unwrap();
+        assert_eq!(state.thread_id, ThreadId(7));
         assert_eq!(state.session_id, Some(3));
         assert_eq!(state.title, "Restored");
+        state.token = 42;
+        world.get_mut::<ChatView>(a).unwrap().input = "draft".into();
+        let b = world.spawn(saved).id();
+        reconcile_open_chats(&mut world);
+        assert_eq!(world.get::<ChatLink>(b).unwrap().0, thread);
+        assert!(world.get::<ChatView>(b).unwrap().input.is_empty());
+        world.despawn(a);
+        reconcile_open_chats(&mut world);
+        assert_eq!(world.get::<ChatState>(thread).unwrap().token, 42);
+        world.despawn(b);
+        reconcile_open_chats(&mut world);
+        assert!(world.get::<ChatState>(thread).is_none());
     }
 }
