@@ -58,7 +58,7 @@ pub const COMMANDS: &[SlashEntry] = &[
     SlashEntry {
         command: SlashCommand::AutoApprove,
         name: "auto",
-        description: "Toggle auto-approve for tool calls",
+        description: "Toggle Ask / Auto-review for this thread",
     },
     SlashEntry {
         command: SlashCommand::Fork,
@@ -307,7 +307,7 @@ mod tests {
         // descriptions, so reconnect comes first despite being last in COMMANDS.
         assert_eq!(
             names(&filter("re")),
-            vec!["reconnect", "model", "status", "fork"]
+            vec!["reconnect", "model", "status", "auto", "fork"]
         );
     }
 

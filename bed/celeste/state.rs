@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use bedtime::ui::markdown::MarkdownView;
 use bevy::prelude::Component;
 use celeste_client::{
-    Approval, CompactionId, CompactionOutcome, CompactionRecord, EventKind, HistoryItem,
-    PendingMessage, ReviewEvent, ServerEvent, ServerExtension, ServerHistory, ServerItem,
-    SessionInfo, SessionOptions, StatusId, StatusRecord, StatusReport, SubagentInstance, ThreadId,
-    ThreadInfo, TurnOutcome,
+    Approval, ApprovalMode, CompactionId, CompactionOutcome, CompactionRecord, EventKind,
+    HistoryItem, PendingMessage, ReviewEvent, ServerEvent, ServerExtension, ServerHistory,
+    ServerItem, SessionInfo, SessionOptions, StatusId, StatusRecord, StatusReport,
+    SubagentInstance, ThreadId, ThreadInfo, ThreadPermission, TurnOutcome,
 };
 use celeste_core::{
     AssistantPart, Attachment, Delta, Message, Notice as CoreNotice, ToolResult, ToolStatus, Usage,
@@ -536,7 +536,9 @@ pub struct ChatState {
     pub instances: Vec<SubagentInstance>,
     pub notice: Option<Notice>,
     pub pending_settings: usize,
-    pub auto_approve_previous: Option<bool>,
+    pub permission: ThreadPermission,
+    pub approval: ApprovalMode,
+    pub access_pending: bool,
     /// The current connection generation.
     pub token: u64,
     pub attach_requested: bool,
@@ -574,7 +576,9 @@ impl ChatState {
             instances: Vec::new(),
             notice: None,
             pending_settings: 0,
-            auto_approve_previous: None,
+            permission: ThreadPermission::default(),
+            approval: ApprovalMode::default(),
+            access_pending: false,
             token: 0,
             attach_requested: false,
             attached: false,
@@ -604,10 +608,15 @@ impl ChatState {
             .and_then(|session| session.main_thread_id)
     }
 
-    pub fn auto_approve(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| session.auto_approve)
+    pub fn toggle_review(&self) -> ChatIntent {
+        let approval = match self.approval {
+            ApprovalMode::Ask => ApprovalMode::AutoReview,
+            ApprovalMode::AutoReview | ApprovalMode::Yolo => ApprovalMode::Ask,
+        };
+        ChatIntent::UpdateAccess(celeste_client::UpdateThread {
+            approval: Some(approval),
+            permission: None,
+        })
     }
 
     pub fn worker_label(&self) -> String {
@@ -623,6 +632,10 @@ impl ChatState {
     }
 
     pub fn upsert_thread(&mut self, thread: ThreadInfo) {
+        if thread.id == self.thread_id {
+            self.permission = thread.permission;
+            self.approval = thread.approval;
+        }
         if let Some(row) = self.threads.iter_mut().find(|row| row.id == thread.id) {
             *row = thread;
         } else {
@@ -666,7 +679,8 @@ impl ChatState {
         self.running_subagents = 0;
         self.waiting_for_subagents = false;
         self.pending_settings = 0;
-        self.auto_approve_previous = None;
+        self.permission = snapshot.permission;
+        self.approval = snapshot.approval;
         self.notice = if self.retryable {
             match snapshot.turn.last_outcome {
                 Some(TurnOutcome::Cancelled) => Some(Notice::Note("Turn cancelled · Retry".into())),
@@ -954,7 +968,7 @@ pub enum ChatIntent {
         id: u64,
         allow: bool,
     },
-    SetAutoApprove(bool),
+    UpdateAccess(celeste_client::UpdateThread),
     ApplyModel(celeste_client::ModelConfig),
     SetWorker(Option<celeste_client::ModelConfig>),
     SetFavourite {
@@ -1251,6 +1265,8 @@ mod tests {
         let snapshot = celeste_client::SessionSnapshot {
             id: ThreadId(7),
             options: SessionOptions::new("deepseek", "deepseek-flash"),
+            permission: ThreadPermission::ReadOnly,
+            approval: ApprovalMode::AutoReview,
             history: history(vec![
                 HistoryItem::Message(Message::user("hi")),
                 HistoryItem::Message(Message::assistant("hello")),
@@ -1269,6 +1285,8 @@ mod tests {
             threads: vec![],
         });
         assert!(state.attached);
+        assert_eq!(state.permission, ThreadPermission::ReadOnly);
+        assert_eq!(state.approval, ApprovalMode::AutoReview);
         assert!(state.retryable);
         assert_eq!(state.transcript.entries.len(), 2);
         assert!(matches!(
@@ -1322,6 +1340,45 @@ mod tests {
         assert_eq!(state.options.context_window, Some(1000));
         assert_eq!(state.pending_settings, 0);
         assert!(state.notice.is_none());
+    }
+
+    #[test]
+    fn access_updates_only_apply_to_the_matching_thread() {
+        let mut state = ChatState::new(ThreadId(7), Some(3), "Chat".into());
+        let mut thread = ThreadInfo {
+            id: ThreadId(7),
+            session_id: 3,
+            title: "Chat".into(),
+            parent_thread_id: None,
+            fork_point: 0,
+            options: state.options.clone(),
+            permission: ThreadPermission::Chat,
+            approval: ApprovalMode::AutoReview,
+        };
+        state.apply_server_event(ServerEvent::ThreadUpdated(thread.clone()));
+        thread.id = ThreadId(8);
+        thread.permission = ThreadPermission::Write;
+        thread.approval = ApprovalMode::Yolo;
+        state.apply_server_event(ServerEvent::ThreadUpdated(thread));
+        assert_eq!(state.permission, ThreadPermission::Chat);
+        assert_eq!(state.approval, ApprovalMode::AutoReview);
+    }
+
+    #[test]
+    fn review_shortcut_never_grants_yolo_or_changes_permission() {
+        let mut state = ChatState::new(ThreadId(7), Some(3), "Chat".into());
+        for (current, next) in [
+            (ApprovalMode::Ask, ApprovalMode::AutoReview),
+            (ApprovalMode::AutoReview, ApprovalMode::Ask),
+            (ApprovalMode::Yolo, ApprovalMode::Ask),
+        ] {
+            state.approval = current;
+            let ChatIntent::UpdateAccess(update) = state.toggle_review() else {
+                panic!("expected thread access update");
+            };
+            assert_eq!(update.approval, Some(next));
+            assert_eq!(update.permission, None);
+        }
     }
 
     #[test]

@@ -84,9 +84,9 @@ pub enum Request {
     DeleteSession {
         session_id: u64,
     },
-    SetAutoApprove {
-        session_id: u64,
-        enabled: bool,
+    UpdateAccess {
+        thread_id: ThreadId,
+        update: celeste_client::UpdateThread,
     },
     RenameThread {
         thread_id: ThreadId,
@@ -174,9 +174,9 @@ pub enum Event {
         session_id: u64,
         result: Result<(), String>,
     },
-    SessionUpdated {
-        session_id: u64,
-        result: Result<SessionInfo, String>,
+    AccessUpdated {
+        thread_id: ThreadId,
+        result: Result<ThreadInfo, String>,
     },
     ThreadRenamed {
         thread_id: ThreadId,
@@ -495,20 +495,17 @@ async fn manager(requests: Receiver<Request>, emit: Emitter, cancel: Cancellatio
                     emit.send(Event::SessionDeleted { session_id, result });
                 });
             }
-            Request::SetAutoApprove {
-                session_id,
-                enabled,
-            } => {
+            Request::UpdateAccess { thread_id, update } => {
                 let emit = emit.clone();
                 tokio::spawn(async move {
                     let result = with_client(|client| async move {
                         client
-                            .set_auto_approve(session_id, enabled)
+                            .update_thread(thread_id, update)
                             .await
                             .map_err(error_text)
                     })
                     .await;
-                    emit.send(Event::SessionUpdated { session_id, result });
+                    emit.send(Event::AccessUpdated { thread_id, result });
                 });
             }
             Request::RenameThread { thread_id, title } => {

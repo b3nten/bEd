@@ -31,7 +31,9 @@ use bedtime::workbench::{
     Handler, Notification, Panel, PathOptions, Placement, Root,
 };
 use bevy::prelude::*;
-use celeste_client::{Approval, CancelScope, ThreadId};
+use celeste_client::{
+    Approval, ApprovalMode, CancelScope, ThreadId, ThreadPermission, UpdateThread,
+};
 
 /// One chat thread, in a panel of its own.
 ///
@@ -71,12 +73,11 @@ impl Action for Reconnect {
     const LABEL: &'static str = "Reconnect Chat";
 }
 
-/// Switch the focused chat's session between asking before tools run and
-/// approving them automatically.
+/// Toggle Ask and Auto-review for the focused thread. Keep the existing action key.
 pub struct ToggleAutoApprove;
 impl Action for ToggleAutoApprove {
     const KEY: &'static str = "celeste.toggle_auto_approve";
-    const LABEL: &'static str = "Toggle Auto-approve Tools";
+    const LABEL: &'static str = "Toggle Tool Auto-review";
 }
 
 fn push_intent(
@@ -106,11 +107,11 @@ fn reconnect_action(world: &mut World, invocation: ActionInvocation) -> ActionRe
 
 fn toggle_approval_action(world: &mut World, invocation: ActionInvocation) -> ActionResult {
     let panel = invocation.entity.ok_or("No focused chat panel")?;
-    let enabled = !world
+    let state = world
         .get::<ChatLink>(panel)
         .and_then(|link| world.get::<ChatState>(link.0))
-        .is_some_and(ChatState::auto_approve);
-    push_intent(world, invocation, ChatIntent::SetAutoApprove(enabled))
+        .ok_or("No focused chat thread")?;
+    push_intent(world, invocation, state.toggle_review())
 }
 
 impl Panel for CelesteChatPanel {
@@ -280,7 +281,7 @@ fn draw_chat(
 }
 
 /// The floating bar over the chat: the thread menu, model and worker icons,
-/// the auto-approve toggle, worker activity, context usage and the chat menu.
+/// thread access controls, worker activity, context usage and the chat menu.
 fn draw_bar(
     frame: &mut UiFrame<'_>,
     panel: Entity,
@@ -366,7 +367,7 @@ fn draw_bar(
             }
         }
 
-        // The chat menu: threads, auto-approve, compaction, status, workers,
+        // The chat menu: threads, thread access, compaction, status, workers,
         // reconnect and deletion.
         let more = f.floating_button(BuiltinIcon::Sliders, "More");
         egui::Popup::menu(&more)
@@ -377,19 +378,31 @@ fn draw_bar(
                 Submenu::new("Threads").show(ui, |ui| {
                     draw_thread_menu(ui, state, local, &title);
                 });
-                let auto = state.auto_approve();
-                let auto_item = ui.add_enabled(
-                    state.session.is_some(),
-                    MenuItem::new("Auto-approve").checked(auto),
-                );
-                (&auto_item).tip(if auto {
-                    "Auto-approve tools: on"
-                } else {
-                    "Auto-approve tools: off"
+                ui.add_enabled_ui(state.attached && !state.access_pending, |ui| {
+                    Submenu::new(format!("Permission: {}", state.permission.label())).show(ui, |ui| {
+                        for permission in ThreadPermission::ALL {
+                            let current = state.permission == permission;
+                            if ui.add(MenuItem::new(permission.label()).checked(current)).clicked() && !current {
+                                local.intents.push(ChatIntent::UpdateAccess(UpdateThread { permission: Some(permission), approval: None }));
+                            }
+                        }
+                    });
+                    Submenu::new(format!("Approval: {}", state.approval.label())).show(ui, |ui| {
+                        for approval in ApprovalMode::ALL {
+                            let current = state.approval == approval;
+                            let item = MenuItem::new(approval.label()).checked(current);
+                            let response = ui.add(if approval == ApprovalMode::Yolo { item.danger() } else { item });
+                            (&response).tip(match approval {
+                                ApprovalMode::Ask => "Ask you when a tool needs approval.",
+                                ApprovalMode::AutoReview => "Have Celeste review tool requests.",
+                                ApprovalMode::Yolo => "Skip approval prompts and review. Unsandboxed commands may run with your privileges.",
+                            });
+                            if response.clicked() && !current {
+                                local.intents.push(ChatIntent::UpdateAccess(UpdateThread { permission: None, approval: Some(approval) }));
+                            }
+                        }
+                    });
                 });
-                if auto_item.clicked() {
-                    local.intents.push(ChatIntent::SetAutoApprove(!auto));
-                }
                 ui.separator();
                 if ui.add(MenuItem::new("Compact…")).clicked() {
                     local.compact_text.clear();
@@ -1522,8 +1535,7 @@ fn execute_slash_command(state: &ChatState, local: &mut ChatView, cmd: SlashComm
         SlashCommand::Status => local.intents.push(ChatIntent::RequestStatus),
         SlashCommand::Workers => local.workers_open = !local.workers_open,
         SlashCommand::AutoApprove => {
-            let next = !state.auto_approve();
-            local.intents.push(ChatIntent::SetAutoApprove(next));
+            local.intents.push(state.toggle_review());
         }
         SlashCommand::Fork => local.intents.push(ChatIntent::Fork),
         SlashCommand::New => local.intents.push(ChatIntent::NewChat),
@@ -3257,29 +3269,27 @@ fn apply_intent(world: &mut World, panel: Entity, shared: Entity, cwd: &Path, in
                 send_live(world, thread, token, LiveCommand::Retry);
             }
         }
-        ChatIntent::SetAutoApprove(enabled) => {
-            let Some(session) = session else {
-                notice(world, panel, "This chat has no session yet.");
+        ChatIntent::UpdateAccess(update) => {
+            let Some(state) = world.get::<ChatState>(shared) else {
                 return;
             };
-            if let Some(mut state) = world.get_mut::<ChatState>(shared) {
-                state.auto_approve_previous =
-                    state.session.as_ref().map(|session| session.auto_approve);
-                if let Some(session) = state.session.as_mut() {
-                    session.auto_approve = enabled;
-                }
-                state.note(if enabled {
-                    "Auto-approve ON"
-                } else {
-                    "Auto-approve OFF"
-                });
+            if !state.attached || state.access_pending {
+                notice(
+                    world,
+                    panel,
+                    "Wait for the thread to connect or finish updating.",
+                );
+                return;
             }
-            let _ = world
+            match world
                 .resource::<CelesteConnection>()
-                .send(Request::SetAutoApprove {
-                    session_id: session,
-                    enabled,
-                });
+                .send(Request::UpdateAccess {
+                    thread_id: thread,
+                    update,
+                }) {
+                Ok(()) => world.get_mut::<ChatState>(shared).unwrap().access_pending = true,
+                Err(error) => notice(world, panel, error),
+            }
         }
         ChatIntent::ApplyModel(config) => {
             let Some(state) = world.get::<ChatState>(shared) else {

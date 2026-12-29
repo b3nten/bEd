@@ -550,29 +550,26 @@ fn dispatch(world: &mut World, event: Event) {
                 }
             }
         },
-        Event::SessionUpdated { session_id, result } => match result {
-            Ok(session) => update_session_everywhere(world, &session),
-            Err(error) => {
-                for (_, mut state) in world
-                    .query_filtered::<(Entity, &mut CelesteListState), With<CelestePanel>>()
-                    .iter_mut(world)
-                {
-                    state.notice = Some(Notice::Error(format!(
-                        "Couldn't change the session: {error}"
-                    )));
-                }
-                for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
-                    if state.session_id == Some(session_id) {
-                        let previous = state.auto_approve_previous.take();
-                        if let (Some(session), Some(previous)) = (state.session.as_mut(), previous)
-                        {
-                            session.auto_approve = previous;
+        Event::AccessUpdated { thread_id, result } => {
+            if let Ok(thread) = &result {
+                update_thread_everywhere(world, thread);
+            }
+            for mut state in world.query::<&mut ChatState>().iter_mut(world) {
+                if state.thread_id == thread_id {
+                    state.access_pending = false;
+                    match &result {
+                        Ok(thread) => state.note(format!(
+                            "Permission: {} · Approval: {}",
+                            thread.permission.label(),
+                            thread.approval.label()
+                        )),
+                        Err(error) => {
+                            state.error(format!("Couldn't change thread access: {error}"))
                         }
-                        state.error(format!("Couldn't change the session: {error}"));
                     }
                 }
             }
-        },
+        }
         Event::ThreadRenamed { thread_id, result } => match result {
             Ok(thread) => {
                 update_thread_everywhere(world, &thread);
@@ -827,14 +824,6 @@ fn update_session_everywhere(world: &mut World, session: &SessionInfo) {
     }
     for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
         if state.session_id == Some(session.id) {
-            let was = state.session.as_ref().map(|own| own.auto_approve);
-            if was.is_some_and(|was| was != session.auto_approve) {
-                state.note(if session.auto_approve {
-                    "Auto-approve ON"
-                } else {
-                    "Auto-approve OFF"
-                });
-            }
             state.session = Some(session.clone());
         }
     }
@@ -842,7 +831,7 @@ fn update_session_everywhere(world: &mut World, session: &SessionInfo) {
 
 fn update_thread_everywhere(world: &mut World, thread: &celeste_client::ThreadInfo) {
     for (_, mut state) in world.query::<(Entity, &mut ChatState)>().iter_mut(world) {
-        if state.session_id == Some(thread.session_id) {
+        if state.thread_id == thread.id || state.session_id == Some(thread.session_id) {
             state.upsert_thread(thread.clone());
         }
     }
