@@ -667,7 +667,6 @@ fn notes_panel(
                         ui,
                         context,
                         panel,
-                        notes,
                         note,
                         EditorMode::Narrow,
                         view,
@@ -701,7 +700,6 @@ fn notes_panel(
                     ui,
                     context,
                     panel,
-                    notes,
                     note,
                     EditorMode::Wide {
                         list_hidden: hidden,
@@ -728,11 +726,11 @@ fn notes_panel(
 
 /// A shared top toolbar bar with consistent height and a subtle bottom hairline,
 /// so the sidebar and editor headers align in wide mode and stay crisp in narrow mode.
-fn header_bar(
+fn header_bar<R>(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
-    contents: impl FnOnce(&mut egui::Ui),
-) {
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let p = &context.theme.palette;
     let pad_x = Space::Sm.px(ui);
     let pad_y = Space::Xs.px(ui);
@@ -748,7 +746,7 @@ fn header_bar(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     child.spacing_mut().item_spacing.x = Space::Xs.px(ui);
-    contents(&mut child);
+    let result = contents(&mut child);
 
     let line_color = theme::color(theme::mix(p.panel_background, p.border, 0.55));
     ui.painter().hline(
@@ -756,6 +754,7 @@ fn header_bar(
         rect.bottom() - 0.5,
         egui::Stroke::new(1.0, line_color),
     );
+    result
 }
 
 fn note_list(
@@ -771,29 +770,42 @@ fn note_list(
     ui.spacing_mut().item_spacing.y = 0.0;
     header_bar(ui, context, |ui| {
         if narrow {
-            ui.add(Text::title("Notes"));
-            if !notes.notes.is_empty() {
-                ui.add(Text::small(notes.notes.len().to_string()).muted());
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
+                let new = ui
+                    .add(Button::icon_only(BuiltinIcon::Plus, "New Note").ghost())
+                    .tip("New Note");
+                if new.clicked() {
+                    intents.push(Intent::New);
+                }
+                ui.add(
+                    TextField::new(&mut view.filter)
+                        .hint("Filter notes…")
+                        .label("Filter")
+                        .icon(BuiltinIcon::Search)
+                        .clearable()
+                        .fill_width(),
+                );
+            });
         } else {
             list_toggle(ui, false, intents);
             if !notes.notes.is_empty() {
                 ui.add(Text::small(notes.notes.len().to_string()).muted());
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let new = ui
+                    .add(Button::icon_only(BuiltinIcon::Plus, "New Note").ghost())
+                    .tip("New Note");
+                if new.clicked() {
+                    intents.push(Intent::New);
+                }
+            });
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let new = ui
-                .add(Button::icon_only(BuiltinIcon::Plus, "New Note").ghost())
-                .tip("New Note");
-            if new.clicked() {
-                intents.push(Intent::New);
-            }
-        });
     });
 
     let pad_x = Space::Sm.px(ui);
     let pad_y = Space::Sm.px(ui);
-    let has_filter = notes.notes.len() > 1 || !view.filter.is_empty();
+    let has_filter = !narrow && (notes.notes.len() > 1 || !view.filter.is_empty());
     if has_filter {
         egui::Frame::NONE
             .inner_margin(egui::Margin {
@@ -999,14 +1011,13 @@ fn rename_field(ui: &mut egui::Ui, panel: Entity, view: &mut NotesView, intents:
     }
 }
 
-/// The selected note: a slim top toolbar, optional delete confirmation bar,
-/// then a clean heading title and full-height body.
+/// The selected note: a slim top toolbar with its editable title and actions,
+/// optional delete confirmation bar, then the full-height body.
 #[allow(clippy::too_many_arguments)]
 fn editor(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     panel: Entity,
-    notes: &Notes,
     note: &Note,
     mode: EditorMode,
     view: &mut NotesView,
@@ -1018,23 +1029,19 @@ fn editor(
         EditorMode::Narrow | EditorMode::Wide { list_hidden: true }
     );
 
+    let mut title = note.title.clone();
+    let title_id = egui::Id::new((panel, "notes-title", note.id));
+
     ui.spacing_mut().item_spacing.y = 0.0;
-    header_bar(ui, context, |ui| {
+    let title_field = header_bar(ui, context, |ui| {
         match mode {
             EditorMode::Narrow => {
                 let back = ui
-                    .add(
-                        Button::new("Notes")
-                            .icon(BuiltinIcon::ChevronLeft)
-                            .ghost(),
-                    )
+                    .add(Button::icon_only(BuiltinIcon::ChevronLeft, "Show Note List").ghost())
                     .tip("Show Note List");
                 if back.clicked() {
                     view.narrow_list = true;
                     view.confirm_delete = None;
-                }
-                if notes.notes.len() > 1 {
-                    ui.add(Text::small(notes.notes.len().to_string()).muted());
                 }
             }
             EditorMode::Wide { list_hidden: true } => {
@@ -1045,7 +1052,7 @@ fn editor(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
-            MenuButton::new(Button::icon_only(BuiltinIcon::Sliders, "Note Actions").ghost())
+            MenuButton::new(Button::icon_only(BuiltinIcon::Settings, "Note Actions").ghost())
                 .show(ui, |ui| {
                     let pin_label = if note.pinned { "Unpin" } else { "Pin" };
                     if ui
@@ -1079,7 +1086,7 @@ fn editor(
                 }
             }
 
-            if note.pinned {
+            if !narrow && note.pinned {
                 let pin = ui
                     .add(
                         Button::icon_only(BuiltinIcon::Pin, "Unpin Note")
@@ -1091,57 +1098,45 @@ fn editor(
                     intents.push(Intent::SetPinned(note.id, false));
                 }
             }
-        });
+
+            ui.add(
+                TextField::new(&mut title)
+                    .id(title_id)
+                    .role(TextRole::Title)
+                    .hint("Untitled")
+                    .label("Title")
+                    .plain()
+                    .fill_width(),
+            )
+        })
+        .inner
     });
+    if title != note.title {
+        intents.push(Intent::Rename(note.id, title));
+    }
+    // Enter in the title goes on to the text.
+    if title_field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        view.focus = Some(Field::Text);
+    }
 
     if view.confirm_delete == Some((note.id, DeleteSource::Editor)) {
         editor_delete_confirm(ui, context, note.id, view, intents);
     }
 
     let pad_x = if narrow {
-        Space::Md.px(ui)
+        Space::Sm.px(ui)
     } else {
-        Space::Xl.px(ui)
-    } as i8;
-    let pad_top = if narrow {
         Space::Md.px(ui)
-    } else {
-        Space::Lg.px(ui)
     } as i8;
-    let pad_bottom = if narrow {
+    let pad_y = if narrow {
         Space::Sm.px(ui)
     } else {
         Space::Md.px(ui)
     } as i8;
 
     egui::Frame::NONE
-        .inner_margin(egui::Margin {
-            left: pad_x,
-            right: pad_x,
-            top: pad_top,
-            bottom: pad_bottom,
-        })
+        .inner_margin(egui::Margin::symmetric(pad_x, pad_y))
         .show(ui, |ui| {
-            let mut title = note.title.clone();
-            let title_id = egui::Id::new((panel, "notes-title", note.id));
-            let title_field = ui.add(
-                TextField::new(&mut title)
-                    .id(title_id)
-                    .role(TextRole::Heading)
-                    .hint("Untitled")
-                    .label("Title")
-                    .plain()
-                    .fill_width(),
-            );
-            if title != note.title {
-                intents.push(Intent::Rename(note.id, title));
-            }
-            // Enter in the title goes on to the text.
-            if title_field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                view.focus = Some(Field::Text);
-            }
-            ui.add_space(Space::Sm.px(ui));
-
             let mut text = note.text.clone();
             let text_id = egui::Id::new((panel, "notes-text", note.id));
             let output = egui::ScrollArea::vertical()
