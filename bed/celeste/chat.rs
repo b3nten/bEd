@@ -20,8 +20,8 @@ use crate::celeste::state::{
 use crate::celeste::timeline::{self, MarkerKind, MinimapMarker, TranscriptSegment, WorkBurst};
 use crate::celeste::worker::{CelesteConnection, LiveCommand, Request, ServerStatus};
 use bedtime::ui::{
-    BuiltinIcon, Button, Card, Column, Floating, MenuItem, Row, Space, Spinner, Submenu, Text,
-    TextArea, TextField, TextRole, Tip as _, Tone, UiContext, UiFrame, ViewUi, draw, egui,
+    Button, Card, Column, Floating, MenuItem, Row, Space, Spinner, Submenu, Text, TextArea,
+    TextField, TextRole, Tip as _, Tone, UiContext, UiFrame, ViewUi, draw, egui, icons,
     markdown::{MarkdownStyle, MarkdownView},
     theme,
 };
@@ -320,7 +320,7 @@ fn draw_bar(
             None => "Model: not set".to_owned(),
         };
         let model_button =
-            f.ui.add(Button::icon_only(BuiltinIcon::Bot, "Model").ghost());
+            f.ui.add(Button::icon_only(icons::BOT, "Model").ghost());
         (&model_button).tip(model_tip);
         if model_button.clicked() {
             local.intents.push(ChatIntent::OpenModelPicker);
@@ -338,7 +338,7 @@ fn draw_bar(
             None => "Worker: off".to_owned(),
         };
         let worker_button = f.ui.add(
-            Button::icon_only(BuiltinIcon::Wrench, "Worker")
+            Button::icon_only(icons::WRENCH, "Worker")
                 .ghost()
                 .selected(current_worker.is_some()),
         );
@@ -369,7 +369,7 @@ fn draw_bar(
 
         // The chat menu: threads, thread access, compaction, status, workers,
         // reconnect and deletion.
-        let more = f.floating_button(BuiltinIcon::Sliders, "More");
+        let more = f.floating_button(icons::SLIDERS, "More");
         egui::Popup::menu(&more)
             .style(theme::menu_style)
             .gap(Space::Xs.px(f.ui))
@@ -540,7 +540,7 @@ fn draw_composer(
                 Card::new().small().fill_width().show(ui, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let remove = ui.add(
-                            Button::icon_only(BuiltinIcon::Close, "Drop pending message").ghost(),
+                            Button::icon_only(icons::CLOSE, "Drop pending message").ghost(),
                         );
                         (&remove).tip("Drop this message");
                         if remove.clicked() {
@@ -1650,7 +1650,7 @@ fn draw_attachment_chips(
     let pad_x = if removable { 6.0 } else { 5.0 };
     let pad_y = if removable { 3 } else { 2 };
     let close_w = if removable {
-        Button::icon_only(BuiltinIcon::Close, "Remove attachment")
+        Button::icon_only(icons::CLOSE, "Remove attachment")
             .ghost()
             .width_in(ui)
     } else {
@@ -1713,7 +1713,7 @@ fn draw_attachment_chips(
                                 });
                                 if removable {
                                     let close = ui.add(
-                                        Button::icon_only(BuiltinIcon::Close, "Remove attachment")
+                                        Button::icon_only(icons::CLOSE, "Remove attachment")
                                             .ghost(),
                                     );
                                     if close.clicked() {
@@ -2593,7 +2593,7 @@ fn draw_workers_modal(ui: &mut egui::Ui, panel: Entity, state: &ChatState, local
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add(Button::icon_only(BuiltinIcon::Close, "Close workers").ghost())
+                        .add(Button::icon_only(icons::CLOSE, "Close workers").ghost())
                         .clicked()
                     {
                         close = true;

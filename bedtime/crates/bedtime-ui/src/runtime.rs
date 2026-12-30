@@ -130,7 +130,7 @@ impl FallbackState {
 
 #[derive(Resource, Default)]
 pub(crate) struct Runtime {
-    icons: std::sync::Arc<Mutex<icon_cache::IconCache>>,
+    icons: HashMap<Entity, std::sync::Arc<Mutex<icon_cache::IconCache>>>,
     /// Each camera's theme, shared with its context (`Theme::of`).
     shared: HashMap<Entity, std::sync::Arc<Theme>>,
     /// The theme and metrics each camera's context was last styled with.
@@ -269,12 +269,9 @@ pub(crate) fn draw(world: &mut World) {
         .map(|(e, c)| (e, c.0))
         .collect();
     if cameras.is_empty() {
-        world
-            .resource_mut::<Runtime>()
-            .icons
-            .lock()
-            .unwrap()
-            .clear();
+        for icons in world.resource_mut::<Runtime>().icons.values() {
+            icons.lock().unwrap().clear();
+        }
         return;
     }
     assert_eq!(cameras.len(), 1, "UI currently supports one active surface");
@@ -304,8 +301,18 @@ pub(crate) fn draw(world: &mut World) {
             .shared
             .insert(camera, std::sync::Arc::new(theme.clone()));
     }
+    let registry = world.resource::<IconRegistry>().clone();
+    let camera_icons = runtime
+        .icons
+        .entry(camera)
+        .or_insert_with(|| {
+            std::sync::Arc::new(Mutex::new(icon_cache::IconCache::with_registry(
+                registry.clone(),
+            )))
+        })
+        .clone();
     if let Some(shared) = runtime.shared.get(&camera) {
-        crate::ambient::install(&ctx, shared.clone(), policy, runtime.icons.clone());
+        crate::ambient::install(&ctx, shared.clone(), policy, camera_icons.clone());
     }
     let font_spec: FontSpec = (metrics.font_family.clone(), metrics.fallback_fonts.clone());
     let default_spec: FontSpec = (None, Vec::new());
@@ -341,19 +348,7 @@ pub(crate) fn draw(world: &mut World) {
         s.interaction.tooltip_delay = 0.0;
         s.interaction.show_tooltips_only_when_still = false;
     });
-    let pixels = (metrics.font_size * ctx.pixels_per_point()).ceil().max(1.0) as u32;
-    let icons_result = runtime.icons.lock().unwrap().prepare(
-        &mut ctx.clone(),
-        world.resource::<Assets<Icon>>(),
-        world.resource::<Assets<IconSet>>(),
-        world.resource::<icons::BundledIcons>(),
-        world.get::<UiIcons>(surface),
-        world.resource::<AssetServer>(),
-        pixels,
-    );
-    if let Err(error) = icons_result {
-        world.write_message(UiError(error.to_string()));
-    }
+    camera_icons.lock().unwrap().begin_frame(&registry);
     let mut raw = world.get_mut::<EguiInput>(camera).unwrap().take();
     // Upstream clipboard management is disabled; the same service is used by
     // application systems and egui text controls, including memory-only smoke.
@@ -418,7 +413,7 @@ pub(crate) fn draw(world: &mut World) {
                     theme: &theme,
                     metrics: &metrics,
                     motion: policy,
-                    icons: &runtime.icons,
+                    icons: &camera_icons,
                 };
                 let draw = world.get::<UiView>(*view).unwrap().draw;
                 draw(ui, world, &context);
@@ -437,7 +432,9 @@ pub(crate) fn draw(world: &mut World) {
         runtime.fonts.remove(&camera);
         #[cfg(feature = "system-fonts")]
         runtime.fallbacks.remove(&camera);
-        runtime.icons.lock().unwrap().clear();
+        if let Some(icons) = runtime.icons.remove(&camera) {
+            icons.lock().unwrap().clear();
+        }
         world.insert_resource(runtime);
         return;
     }
@@ -481,10 +478,9 @@ pub(crate) fn draw(world: &mut World) {
         }
     });
     let frames = world.get::<UiDiagnostics>(surface).unwrap().frames + 1;
-    let icons = runtime.icons.lock().unwrap();
+    let icons = camera_icons.lock().unwrap();
     world.entity_mut(surface).insert((
         capture,
-        icons.status.clone(),
         UiDiagnostics {
             frames,
             vertices,
@@ -496,9 +492,6 @@ pub(crate) fn draw(world: &mut World) {
             ..default()
         },
     ));
-    if icons.needs_redraw {
-        ctx.request_repaint();
-    }
     drop(icons);
     **world.get_mut::<EguiFullOutput>(camera).unwrap() = Some(output);
     world.insert_resource(runtime);
@@ -717,12 +710,9 @@ mod tests {
             world.get::<UiCapture>(surface).unwrap().text,
             "Enter ending text focus still belongs to that edit for this frame"
         );
-        world
-            .resource_mut::<Runtime>()
-            .icons
-            .lock()
-            .unwrap()
-            .clear();
+        for icons in world.resource_mut::<Runtime>().icons.values() {
+            icons.lock().unwrap().clear();
+        }
         let mut output = ctx.run_ui(default(), |_| {});
         output.textures_delta.clear();
     }
@@ -847,12 +837,9 @@ mod tests {
                 .keys()
                 .any(|key| key.starts_with("System Fallback:"))
         );
-        world
-            .resource_mut::<Runtime>()
-            .icons
-            .lock()
-            .unwrap()
-            .clear();
+        for icons in world.resource_mut::<Runtime>().icons.values() {
+            icons.lock().unwrap().clear();
+        }
         let mut output = ctx.run_ui(default(), |_| {});
         output.textures_delta.clear();
     }

@@ -4,8 +4,11 @@
 //! inspects it: filled, with its outline, points and metrics. The floating
 //! bar switches between them; the right-click menu copies.
 use bedtime_ui::ContextMenuExt as _;
-use bedtime_ui::{BuiltinIcon, Floating, UiContext, UiFrame, egui, theme};
+use bedtime_ui::icons::CLOSE;
 use bedtime_ui::{Button, MenuItem, Row, Spinner, Text, TextArea};
+use bedtime_ui::{
+    Floating, IconPack, IconRegistryAppExt, IconTier, UiContext, UiFrame, egui, theme,
+};
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
 use bedtime_workbench::{Panel, PanelPresentation, ViewersAppExt, viewer_document};
@@ -13,6 +16,7 @@ use bevy::prelude::*;
 use std::sync::Arc;
 
 mod face;
+pub mod icons;
 pub use face::{Command, Face, FontFile, Glyph, Outline, SUPPORTED_EXTENSIONS};
 
 pub struct FontPlugin;
@@ -23,10 +27,14 @@ pub const FONT: bedtime_workbench::FormatId = bedtime_workbench::FormatId("font"
 impl Plugin for FontPlugin {
     fn build(&self, app: &mut App) {
         use bedtime_workbench::{Format, FormatsAppExt};
-        app.register_type::<FontPanel>()
-            .register_format(Format::new(FONT).extensions(SUPPORTED_EXTENSIONS.iter().copied()))
-            .register_viewer::<FontFile, FontPanel>("Font")
-            .formats([FONT]);
+        app.register_icon_pack(
+            IconTier::Library,
+            IconPack::embedded("bedtime-font", icons::PACK),
+        )
+        .register_type::<FontPanel>()
+        .register_format(Format::new(FONT).extensions(SUPPORTED_EXTENSIONS.iter().copied()))
+        .register_viewer::<FontFile, FontPanel>("Font")
+        .formats([FONT]);
     }
 }
 
@@ -139,12 +147,12 @@ fn draw(
             });
     });
     Floating::new(id.with("modes"), rect, egui::Align2::RIGHT_TOP).show(&mut frame, |f| {
-        if f.floating_toggle(BuiltinIcon::Type, "Preview", font.mode == FontMode::Preview)
+        if f.floating_toggle(icons::TYPE, "Preview", font.mode == FontMode::Preview)
             .clicked()
         {
             font.mode = FontMode::Preview;
         }
-        if f.floating_toggle(BuiltinIcon::Grid, "Glyphs", font.mode == FontMode::Glyphs)
+        if f.floating_toggle(icons::GRID, "Glyphs", font.mode == FontMode::Glyphs)
             .clicked()
         {
             font.mode = FontMode::Glyphs;
@@ -497,10 +505,7 @@ fn inspector(
                             );
                             let room = row.ui.available_width() - row.metrics.font_size - 12.0;
                             row.ui.add_space(room.max(0.0));
-                            if row
-                                .floating_button(BuiltinIcon::Close, "Close (Escape)")
-                                .clicked()
-                            {
+                            if row.floating_button(CLOSE, "Close (Escape)").clicked() {
                                 close = true;
                             }
                         },

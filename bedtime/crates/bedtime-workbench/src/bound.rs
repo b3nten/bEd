@@ -7,7 +7,7 @@
 //! panel drawn by a system, or inside `draw::with_world`.
 use crate::actions::InvocationContext;
 use crate::actions::{Action, ActionId, ActionRequest, ActionRequests, ActionsWorldExt};
-use bedtime_ui::{Button, IconSource, Variant, draw, egui};
+use bedtime_ui::{Button, IconKey, Variant, draw, egui};
 use bevy::prelude::*;
 use std::marker::PhantomData;
 
@@ -22,7 +22,7 @@ use std::marker::PhantomData;
 pub struct ActionButton<A: Action> {
     context: InvocationContext,
     text: Option<String>,
-    icon: Option<IconSource>,
+    icon: Option<IconKey>,
     variant: Variant,
     action: PhantomData<fn() -> A>,
 }
@@ -54,7 +54,7 @@ impl<A: Action> ActionButton<A> {
         self.text = Some(text.into());
         self
     }
-    pub fn icon(mut self, icon: impl Into<IconSource>) -> Self {
+    pub fn icon(mut self, icon: impl Into<IconKey>) -> Self {
         self.icon = Some(icon.into());
         self
     }

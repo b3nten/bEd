@@ -10,7 +10,7 @@
 use bedtime_document::DocumentModel;
 use bedtime_filesystem::{ByteModel, FileModel};
 use bedtime_ui::Tip;
-use bedtime_ui::{BuiltinIcon, CodeView, UiContext, ViewUi, draw, egui, theme, tree};
+use bedtime_ui::{CodeView, UiContext, ViewUi, draw, egui, icons, theme, tree};
 use bedtime_ui::{Button, Row, Segmented, Space, Spinner, Table, Text, TextArea, TextField, Tone};
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -813,7 +813,7 @@ fn pages(
                 });
             };
             let next = (page.page + 1 < page.pages()).then_some(page.page + 1);
-            turn(ui, BuiltinIcon::ChevronRight, next, "Next Page");
+            turn(ui, icons::CHEVRON_RIGHT, next, "Next Page");
             ui.add(
                 Text::new(format!(
                     "Page {} of {}",
@@ -824,7 +824,7 @@ fn pages(
             );
             turn(
                 ui,
-                BuiltinIcon::ChevronLeft,
+                icons::CHEVRON_LEFT,
                 page.page.checked_sub(1),
                 "Previous Page",
             );

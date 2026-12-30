@@ -11,8 +11,8 @@ use crate::settings::{Setting, Settings, SettingsError};
 use bedtime_persistence::StoreId;
 use bedtime_ui::Tip;
 use bedtime_ui::{
-    BuiltinIcon, Button, NumberField, Row, Segmented, Select, Space, Text, TextField, TextRole,
-    Toggle, UiContext, egui,
+    Button, NumberField, Row, Segmented, Select, Space, Text, TextField, TextRole,
+    Toggle, UiContext, egui, icons,
 };
 use bevy::prelude::*;
 use std::{ops::RangeInclusive, sync::Arc};
@@ -508,7 +508,7 @@ impl Marks {
         let tint = bedtime_ui::theme::color(context.theme.palette.warning);
         let mut frame = context.frame(ui);
         let side = bedtime_ui::theme::control_icon(context.metrics);
-        let icon = frame.icon(BuiltinIcon::CircleAlert, side, tint);
+        let icon = frame.icon(icons::CIRCLE_ALERT, side, tint);
         icon.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Overridden"));
         (&icon).tip(hint);
     }
@@ -521,7 +521,7 @@ impl Marks {
             Some(below) => format!("Use the {} value", below.to_lowercase()),
             None => "Reset to default".to_owned(),
         };
-        let reset = Button::icon_only(BuiltinIcon::RotateCcw, "Reset").ghost();
+        let reset = Button::icon_only(icons::ROTATE_CCW, "Reset").ghost();
         let response = ui.add(reset).tip(hint);
         response.clicked()
     }

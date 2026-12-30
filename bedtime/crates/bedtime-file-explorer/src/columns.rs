@@ -9,7 +9,7 @@ use crate::view::{
 use crate::{COLUMN_WIDTH, Column, ExplorerView, Folders, Row, file_icon};
 use bedtime_filesystem::EntryKind;
 use bedtime_ui::ContextMenuExt as _;
-use bedtime_ui::{BuiltinIcon, Text, Tone, UiContext, egui, theme::color, tree};
+use bedtime_ui::{Text, Tone, UiContext, egui, theme::color, tree};
 use bedtime_workbench::BedtimeWorldExt;
 use bevy::prelude::*;
 use std::path::Path;
@@ -299,9 +299,9 @@ fn paint(
         tree::paint_highlight(ui, ui.painter(), context, fill, response, selected);
     }
     let icon = match row.kind {
-        EntryKind::Directory if row.expanded => BuiltinIcon::FolderOpen,
-        EntryKind::Directory => BuiltinIcon::Folder,
-        EntryKind::Symlink => BuiltinIcon::Extension,
+        EntryKind::Directory if row.expanded => bedtime_ui::icons::FOLDER_OPEN,
+        EntryKind::Directory => bedtime_ui::icons::FOLDER,
+        EntryKind::Symlink => crate::icons::EXTENSION,
         _ => file_icon(&row.path),
     };
     let ink = if row.hidden || row.ignored {

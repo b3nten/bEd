@@ -3,7 +3,7 @@ use super::Text;
 /// What something is, shown beside it when it's pointed at.
 ///
 /// ```ignore
-/// ui.add(Button::icon_only(BuiltinIcon::Pin, "Pin")).tip("Keep showing this editor");
+/// ui.add(Button::icon_only(crate::icons::PIN, "Pin")).tip("Keep showing this editor");
 /// ```
 ///
 /// On the `Response` of anything: a widget needs no surface or panel in

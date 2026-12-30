@@ -190,18 +190,18 @@ fn draw_bar(
                 f.floating_label(message.clone());
             }
             if bar.mode == Mode::Find {
-                if f.floating_button(crate::BuiltinIcon::ChevronLeft, "Previous (Shift+Enter)")
+                if f.floating_button(crate::icons::CHEVRON_LEFT, "Previous (Shift+Enter)")
                     .clicked()
                 {
                     go = Some(false);
                 }
-                if f.floating_button(crate::BuiltinIcon::ChevronRight, "Next (Enter)")
+                if f.floating_button(crate::icons::CHEVRON_RIGHT, "Next (Enter)")
                     .clicked()
                 {
                     go = Some(true);
                 }
             }
-            if f.floating_button(crate::BuiltinIcon::Close, "Close (Escape)")
+            if f.floating_button(crate::icons::CLOSE, "Close (Escape)")
                 .clicked()
             {
                 close = true;

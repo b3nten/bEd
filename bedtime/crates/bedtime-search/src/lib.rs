@@ -4,6 +4,8 @@
 mod engine;
 pub use engine::*;
 #[cfg(feature = "workbench")]
+pub mod icons;
+#[cfg(feature = "workbench")]
 mod workbench;
 #[cfg(feature = "workbench")]
 pub use workbench::{

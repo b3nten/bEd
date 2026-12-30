@@ -1,7 +1,7 @@
 //! Tree rows shared by Files, Git and Structure. Callers own rows, identity,
 //! viewport culling and actions; this module never reads a filesystem.
 use crate::Text;
-use crate::{BuiltinIcon, Control, MotionPolicy, UiContext, egui, theme};
+use crate::{Control, IconKey, MotionPolicy, UiContext, egui, theme};
 
 pub const INSET: f32 = 8.0;
 pub const INDENT: f32 = 16.0;
@@ -15,7 +15,7 @@ pub struct Row<'a> {
     pub label: Option<&'a str>,
     pub depth: usize,
     /// Drawn before the name; `None` puts the name there (an outline).
-    pub icon: Option<BuiltinIcon>,
+    pub icon: Option<IconKey>,
     pub expanded: Option<bool>,
     pub selected: bool,
     pub ink: egui::Color32,
@@ -40,7 +40,7 @@ fn place(
     let x = rect.left() + INSET + row.depth as f32 * indent;
     let side = Control::icon(ui);
     // Where the name starts: after the icon, if there's one.
-    let name_x = x + 18.0 + row.icon.map_or(0.0, |_| side + 5.0);
+    let name_x = x + 18.0 + row.icon.as_ref().map_or(0.0, |_| side + 5.0);
     let galley = row.label.map(|label| {
         let font = egui::FontId::proportional(Control::font(ui));
         let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, ink);
@@ -281,6 +281,7 @@ impl RowMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::icons;
 
     #[test]
     fn row_highlights_fit_the_name_and_fading_respects_parent_opacity() {
@@ -313,7 +314,7 @@ mod tests {
                     Row {
                         label: Some("file.txt"),
                         depth: 0,
-                        icon: Some(BuiltinIcon::Text),
+                        icon: Some(icons::TEXT),
                         expanded: None,
                         selected: true,
                         ink: egui::Color32::WHITE,
@@ -381,7 +382,7 @@ mod tests {
         let row = |depth| Row {
             label: Some("file.txt"),
             depth,
-            icon: Some(BuiltinIcon::Text),
+            icon: Some(icons::TEXT),
             expanded: None,
             selected: false,
             ink: egui::Color32::WHITE,

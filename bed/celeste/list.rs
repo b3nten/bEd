@@ -3,8 +3,8 @@
 //! renames or deletes one. There is no workspace switcher: the folder bEd has
 //! open is the workspace.
 use bedtime::ui::{
-    BuiltinIcon, Button, Card, ContextMenuExt as _, Control, ListRow, MenuItem, MotionPolicy, Row,
-    Space, Spinner, Text, TextField, Theme, Tip as _, Tone, UiContext, ViewUi, draw, egui, theme,
+    Button, Card, ContextMenuExt as _, Control, ListRow, MenuItem, MotionPolicy, Row, Space,
+    Spinner, Text, TextField, Theme, Tip as _, Tone, UiContext, ViewUi, draw, egui, icons, theme,
 };
 use bedtime::workbench::persistence::ReflectPersist;
 use bedtime::workbench::{
@@ -159,7 +159,7 @@ fn draw_list(
                             let ready = status == ServerStatus::Ready;
                             let new_chat = ui.add_enabled(
                                 ready && !state.new_chat_pending,
-                                Button::icon_only(BuiltinIcon::Plus, "New chat").primary(),
+                                Button::icon_only(icons::PLUS, "New chat").primary(),
                             );
                             (&new_chat).tip("New chat");
                             if new_chat.clicked() {
@@ -185,7 +185,7 @@ fn draw_list(
                                 };
                                 ui.add(Text::small(notice.text()).tone(tone).wrap());
                                 let close = ui
-                                    .add(Button::icon_only(BuiltinIcon::Close, "Dismiss").ghost());
+                                    .add(Button::icon_only(icons::CLOSE, "Dismiss").ghost());
                                 if close.clicked() {
                                     dismiss = true;
                                 }

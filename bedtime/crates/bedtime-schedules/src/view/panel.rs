@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use bedtime_ui::{BuiltinIcon, prelude::*};
+use bedtime_ui::{icons, prelude::*};
 
 use super::{LaneSort, Mode, ViewState, comp_name, style};
 use crate::{
@@ -64,7 +64,7 @@ pub fn side_panel(ui: &mut egui::Ui, snapshot: &AppSnapshot, view: &mut ViewStat
     ui.add(
         TextField::new(&mut view.search)
             .hint("search systems or components")
-            .icon(BuiltinIcon::Search)
+            .icon(icons::SEARCH)
             .clearable()
             .fill_width(),
     );

@@ -1,5 +1,6 @@
 //! Git owns its prepared hierarchy; UI owns the Files tree's artwork and timing.
 use super::*;
+use bedtime_ui::icons::{FOLDER, FOLDER_OPEN};
 use bedtime_ui::tree::{self, RowMotion};
 use std::collections::{HashMap, HashSet};
 
@@ -280,11 +281,7 @@ pub(super) fn entry_row<'a>(
             (
                 key.path.as_str(),
                 *depth,
-                if open {
-                    BuiltinIcon::FolderOpen
-                } else {
-                    BuiltinIcon::Folder
-                },
+                if open { FOLDER_OPEN } else { FOLDER },
                 Some(open),
                 selected == Some(key.path.as_str()),
                 context.theme.palette.text,

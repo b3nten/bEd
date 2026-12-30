@@ -5,7 +5,7 @@
 //! Colours come from spans the caller gives (`with_spans`), or, with the
 //! `syntax` feature, from `bedtime-syntax` analysing the text on a thread of
 //! its own (`language`). Without either it's plain text.
-use crate::{BuiltinIcon, Tip, UiContext, egui, theme::SyntaxPalette, theme::SyntaxRole};
+use crate::{Tip, UiContext, egui, icons, theme::SyntaxPalette, theme::SyntaxRole};
 use egui::text::{LayoutJob, TextFormat};
 use std::{ops::Range, sync::Arc};
 
@@ -286,21 +286,21 @@ fn find_bar(ui: &mut egui::Ui, find: &mut Find) -> bool {
         ui.add(crate::Text::new(label).muted());
         let tool = |icon, name: &str| crate::Button::icon_only(icon, name).ghost();
         if ui
-            .add(tool(BuiltinIcon::ChevronLeft, "Previous"))
+            .add(tool(icons::CHEVRON_LEFT, "Previous"))
             .tip("Previous (Shift+Enter)")
             .clicked()
         {
             step(find, -1);
         }
         if ui
-            .add(tool(BuiltinIcon::ChevronRight, "Next"))
+            .add(tool(icons::CHEVRON_RIGHT, "Next"))
             .tip("Next (Enter)")
             .clicked()
         {
             step(find, 1);
         }
         if ui
-            .add(tool(BuiltinIcon::Close, "Close"))
+            .add(tool(icons::CLOSE, "Close"))
             .tip("Close (Escape)")
             .clicked()
         {

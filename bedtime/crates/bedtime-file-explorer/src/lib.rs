@@ -5,6 +5,7 @@
 //! click or Enter opens it for good, and its context menu lists `viewers_for`
 //! as "Open With".
 use bedtime_filesystem::{EntryKind, Filesystem, watch::DirectoryWatcher};
+use bedtime_ui::{IconPack, IconRegistryAppExt as _, IconTier};
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
 use bedtime_workbench::{ManagedTask, ManagedWork, Root};
@@ -17,6 +18,7 @@ use std::{
 };
 
 mod columns;
+pub mod icons;
 mod motion;
 mod ops;
 mod view;
@@ -38,6 +40,10 @@ pub struct FileExplorerPlugin;
 
 impl Plugin for FileExplorerPlugin {
     fn build(&self, app: &mut App) {
+        app.register_icon_pack(
+            IconTier::Library,
+            IconPack::embedded("bedtime-file-explorer", icons::PACK),
+        );
         app.register_type::<FileExplorer>()
             .init_resource::<FileExplorerDefaults>()
             .init_resource::<Folders>()

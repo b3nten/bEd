@@ -14,7 +14,8 @@ use bedtime_document::{
     DocumentSource, MemorySource, SourceError, SourceId, SourceLoad, SourceVersion, TextBuffer,
 };
 use bedtime_ui::Tip;
-use bedtime_ui::{BuiltinIcon, Button, Segmented, Separator, Spinner, Text, Tone, UiContext, egui};
+use bedtime_ui::icons::{CHEVRON_DOWN, CHEVRON_UP, NEW_FILE};
+use bedtime_ui::{Button, Segmented, Separator, Spinner, Text, Tone, UiContext, egui};
 use bedtime_workbench::BedtimeWorldExt as _;
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -698,8 +699,8 @@ pub(super) fn change_buttons(ui: &mut egui::Ui) -> Option<bool> {
     ui.add(Separator::new());
     let mut clicked = None;
     for (forward, icon, label) in [
-        (true, BuiltinIcon::ChevronDown, "Next Change"),
-        (false, BuiltinIcon::ChevronUp, "Previous Change"),
+        (true, CHEVRON_DOWN, "Next Change"),
+        (false, CHEVRON_UP, "Previous Change"),
     ] {
         let button = ui.add(Button::icon_only(icon, label).ghost()).tip(label);
         if button.clicked() {
@@ -739,8 +740,7 @@ impl Panel for DiffPanel {
                 bedtime_ui::Row::new().show(ui, |ui| {
                     ui.add(Text::new(&path).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let open =
-                            ui.add(Button::icon_only(BuiltinIcon::NewFile, "Open File").ghost());
+                        let open = ui.add(Button::icon_only(NEW_FILE, "Open File").ghost());
                         (&open).tip("Open File");
                         if open.clicked() {
                             asked = Some(Asked::Open);

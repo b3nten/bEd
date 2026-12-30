@@ -1,45 +1,28 @@
-//! Context-local raster cache. Managed texture retirement protects queued snapshots.
-use crate::icons::*;
-use bevy::{
-    asset::{AssetId, LoadState, RecursiveDependencyLoadState, UntypedAssetId},
-    prelude::*,
-};
+//! Context-local, on-demand SVG raster cache.
+//!
+//! Each camera/egui context owns its own `IconCache`. Icons are parsed and
+//! rasterized lazily on first draw at their exact physical pixel size, and
+//! retired after `RETIRE_AFTER_FRAMES` unused frames.
+use crate::icons::{Icon, IconKey, IconRegistry};
 use egui::{Context, TextureHandle, TextureId};
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
-type ResolvedSet = BTreeMap<BuiltinIcon, (AssetId<Icon>, Icon)>;
+/// Drop rasterized textures that haven't been drawn for this many frames.
+const RETIRE_AFTER_FRAMES: u64 = 60;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Identity {
-    Builtin(BuiltinIcon),
-    Asset(AssetId<Icon>),
-}
-
-impl From<&IconSource> for Identity {
-    fn from(source: &IconSource) -> Self {
-        match source {
-            IconSource::Builtin(slot) => Self::Builtin(*slot),
-            IconSource::Asset(handle) => Self::Asset(handle.id()),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct RasterKey {
-    asset: AssetId<Icon>,
-    // A parsed SVG is immutable. Its Arc identity distinguishes artwork revisions;
-    // the entry retains that Arc so its address cannot be reused while cached.
+    key: IconKey,
+    // A parsed SVG is immutable. Its Arc identity distinguishes artwork
+    // revisions; the entry retains that Arc so its address cannot be reused.
     artwork: usize,
     pixels: u32,
 }
 
 impl RasterKey {
-    fn new(asset: AssetId<Icon>, icon: &Icon, pixels: u32) -> Self {
+    fn new(key: IconKey, icon: &Icon, pixels: u32) -> Self {
         Self {
-            asset,
+            key,
             artwork: Arc::as_ptr(&icon.tree) as usize,
             pixels,
         }
@@ -54,211 +37,84 @@ struct Raster {
 
 #[derive(Default)]
 pub(crate) struct IconCache {
-    resolved: ResolvedSet,
-    sources: HashMap<AssetId<Icon>, Icon>,
+    registry: IconRegistry,
+    generation: Option<u64>,
+    resolved: HashMap<IconKey, Icon>,
     rasters: HashMap<RasterKey, Raster>,
-    requests: HashSet<(Identity, u32)>,
     frame: u64,
-    common_pixels: u32,
-    pub status: UiIconStatus,
     pub rasterizations: u64,
-    pub needs_redraw: bool,
 }
 
 impl IconCache {
+    pub fn with_registry(registry: IconRegistry) -> Self {
+        let generation = Some(registry.generation());
+        Self {
+            registry,
+            generation,
+            ..Default::default()
+        }
+    }
+
     pub fn clear(&mut self) {
-        for (_, raster) in self.rasters.drain() {
-            drop(raster);
-        }
-        *self = Self::default();
+        self.rasters.clear();
+        self.resolved.clear();
+        self.frame = 0;
+        self.rasterizations = 0;
     }
 
-    pub fn prepare(
-        &mut self,
-        context: &mut Context,
-        icons: &Assets<Icon>,
-        sets: &Assets<IconSet>,
-        bundled: &BundledIcons,
-        requested: Option<&UiIcons>,
-        server: &AssetServer,
-        common_pixels: u32,
-    ) -> std::io::Result<()> {
+    /// Begin a new frame: sync with `registry` (clearing stale resolutions if
+    /// packs changed) and retire textures unused for `RETIRE_AFTER_FRAMES`.
+    pub fn begin_frame(&mut self, registry: &IconRegistry) {
         self.frame += 1;
-        self.common_pixels = common_pixels;
-        self.needs_redraw = false;
-        self.sources = icons.iter().map(|(id, icon)| (id, icon.clone())).collect();
-        let request = requested.map(|icons| icons.0.clone());
-        let mut candidate = None;
-        self.status.pending = false;
-        self.status.error = None;
-        let replacement = request.as_ref().map(|handle| {
-            if let Some(error) = load_error(server, handle.id().into()) {
-                self.status.error = Some(error);
-                return None;
-            }
-            if matches!(server.get_load_state(handle.id()), Some(LoadState::Loading))
-                || matches!(
-                    server.get_recursive_dependency_load_state(handle.id()),
-                    Some(RecursiveDependencyLoadState::Loading)
-                )
-            {
-                self.status.pending = true;
-                return None;
-            }
-            let Some(set) = sets.get(handle) else {
-                self.status.pending = true;
-                return None;
-            };
-            for handle in set.overrides.values() {
-                if let Some(error) = load_error(server, handle.id().into()) {
-                    self.status.pending = false;
-                    self.status.error = Some(error);
-                    return None;
-                }
-                if icons.get(handle).is_none()
-                    || matches!(server.get_load_state(handle.id()), Some(LoadState::Loading))
-                {
-                    self.status.pending = true;
-                }
-            }
-            if self.status.pending {
-                return None;
-            }
-            Some(set)
-        });
-        if request.is_none() || replacement.is_some_and(|set| set.is_some()) {
-            let overrides = replacement.flatten().map(|set| &set.overrides);
-            candidate = Some(
-                bundled
-                    .0
-                    .iter()
-                    .map(|(&slot, default)| {
-                        let handle = overrides.and_then(|set| set.get(&slot)).unwrap_or(default);
-                        let icon = icons
-                            .get(handle)
-                            .expect("Resolved icon dependency must exist");
-                        (slot, (handle.id(), icon.clone()))
-                    })
-                    .collect::<ResolvedSet>(),
-            );
+        let generation = registry.generation();
+        if self.generation != Some(generation) {
+            self.registry = registry.clone();
+            self.generation = Some(generation);
+            self.resolved.clear();
+            self.rasters.clear();
         }
-        // Always have bundled artwork while the first requested pack loads.
-        if self.resolved.is_empty() {
-            self.resolved = bundled
-                .0
-                .iter()
-                .map(|(&slot, handle)| {
-                    (
-                        slot,
-                        (
-                            handle.id(),
-                            icons
-                                .get(handle)
-                                .expect("Bundled icon asset exists")
-                                .clone(),
-                        ),
-                    )
-                })
-                .collect();
-        }
-        let next = candidate.as_ref().unwrap_or(&self.resolved).clone();
-        let requests = std::mem::take(&mut self.requests);
-        // Prepare a normal-size raster once per loaded asset. Unusual sizes use
-        // it for their first frame, then get an exact DPI raster on the next frame.
-        let common: Vec<_> = self
-            .sources
-            .iter()
-            .map(|(&id, icon)| (id, icon.clone()))
-            .collect();
-        for (id, icon) in common.into_iter().chain(next.values().cloned()) {
-            self.ensure(context, id, &icon, common_pixels)?;
-        }
-        // Resolve last frame's semantic requests against the new pack before
-        // committing it, so already visible large icons switch at full quality.
-        for (source, pixels) in requests {
-            let resolved = match source {
-                Identity::Builtin(slot) => next.get(&slot).cloned(),
-                Identity::Asset(id) => self.sources.get(&id).map(|icon| (id, icon.clone())),
-            };
-            if let Some((id, icon)) = resolved {
-                self.ensure(context, id, &icon, pixels)?;
-            } else if let Identity::Asset(id) = source {
-                self.needs_redraw |= matches!(server.get_load_state(id), Some(LoadState::Loading));
-            }
-        }
-        if let Some(candidate) = candidate {
-            self.resolved = candidate;
-            self.status.active = request;
-        }
-        // Old revisions, unloaded assets and abandoned sizes retire through the
-        // managed registry, which waits for outstanding render snapshots.
-        let expired: Vec<_> = self
-            .rasters
-            .iter()
-            .filter(|(_, raster)| raster.last_used + 2 < self.frame)
-            .map(|(&key, _)| key)
-            .collect();
-        for key in expired {
-            let raster = self.rasters.remove(&key).unwrap();
-            drop(raster);
-        }
-        self.needs_redraw |= self.status.pending;
-        Ok(())
+        let frame = self.frame;
+        self.rasters
+            .retain(|_, raster| frame.saturating_sub(raster.last_used) <= RETIRE_AFTER_FRAMES);
     }
 
-    fn ensure(
-        &mut self,
-        context: &mut Context,
-        id: AssetId<Icon>,
-        icon: &Icon,
-        pixels: u32,
-    ) -> std::io::Result<()> {
-        let key = RasterKey::new(id, icon, pixels);
-        if let Some(raster) = self.rasters.get_mut(&key) {
+    /// Return (or lazily rasterize and upload) the texture for `key` at exact
+    /// physical size `pixels`.
+    pub fn texture(&mut self, ctx: &Context, key: &IconKey, pixels: u32) -> Option<TextureId> {
+        let pixels = pixels.max(1);
+        let icon = self
+            .resolved
+            .entry(key.clone())
+            .or_insert_with(|| self.registry.resolve(key.as_str()))
+            .clone();
+        let raster_key = RasterKey::new(key.clone(), &icon, pixels);
+        if let Some(raster) = self.rasters.get_mut(&raster_key) {
             raster.last_used = self.frame;
-            return Ok(());
+            return Some(raster.texture.id());
         }
-        let bytes = icon.rasterize(pixels)?;
-        let texture = context.load_texture(
-            "Bedtime icon",
+        let bytes = icon.rasterize(pixels).ok()?;
+        let texture = ctx.load_texture(
+            format!("bedtime-icon:{}:{pixels}", key.as_str()),
             egui::ColorImage::from_rgba_unmultiplied([pixels as usize, pixels as usize], &bytes),
             egui::TextureOptions::LINEAR,
         );
+        let id = texture.id();
         self.rasters.insert(
-            key,
+            raster_key,
             Raster {
-                _artwork: icon.clone(),
+                _artwork: icon,
                 texture,
                 last_used: self.frame,
             },
         );
         self.rasterizations += 1;
-        Ok(())
-    }
-
-    pub fn texture(&mut self, source: &IconSource, pixels: u32) -> Option<TextureId> {
-        let identity = Identity::from(source);
-        self.requests.insert((identity, pixels));
-        let (id, icon) = match identity {
-            Identity::Builtin(slot) => self.resolved.get(&slot).map(|(id, icon)| (*id, icon))?,
-            Identity::Asset(id) => (id, self.sources.get(&id)?),
-        };
-        let key = RasterKey::new(id, icon, pixels);
-        if let Some(raster) = self.rasters.get_mut(&key) {
-            raster.last_used = self.frame;
-            return Some(raster.texture.id());
-        }
-        self.needs_redraw = true;
-        let fallback = RasterKey::new(id, icon, self.common_pixels);
-        self.rasters
-            .get(&fallback)
-            .map(|raster| raster.texture.id())
+        Some(id)
     }
 
     pub fn paint(
         &mut self,
         painter: &egui::Painter,
-        source: &IconSource,
+        key: &IconKey,
         center: egui::Pos2,
         side: f32,
         tint: egui::Color32,
@@ -266,7 +122,7 @@ impl IconCache {
         use egui::emath::GuiRounding as _;
         let density = painter.pixels_per_point();
         let pixels = (side * density).round().max(1.0) as u32;
-        if let Some(texture) = self.texture(source, pixels) {
+        if let Some(texture) = self.texture(painter.ctx(), key, pixels) {
             let size = egui::Vec2::splat(pixels as f32 / density);
             let origin = (center - size / 2.0).round_to_pixels(density);
             painter.image(
@@ -281,16 +137,4 @@ impl IconCache {
     pub fn textures(&self) -> usize {
         self.rasters.len()
     }
-}
-
-fn load_error(server: &AssetServer, id: UntypedAssetId) -> Option<String> {
-    if let Some(LoadState::Failed(error)) = server.get_load_state(id) {
-        return Some(error.to_string());
-    }
-    if let Some(RecursiveDependencyLoadState::Failed(error)) =
-        server.get_recursive_dependency_load_state(id)
-    {
-        return Some(error.to_string());
-    }
-    None
 }

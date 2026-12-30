@@ -15,8 +15,8 @@ use agent_client_protocol::v1::schema::{
     SessionConfigSelectOptions, SessionConfigValueId, SessionModeId,
 };
 use bedtime_ui::{
-    BuiltinIcon, Button, Card, Column, Row, Select, Separator, Space, Spinner, Text, TextArea, Tip,
-    Toggle, Tone, UiContext, egui,
+    Button, Card, Column, Row, Select, Separator, Space, Spinner, Text, TextArea, Tip,
+    Toggle, Tone, UiContext, egui, icons,
     picker::{self, Picker, PickerEvent, PickerRows, PickerState},
     theme,
 };
@@ -369,7 +369,7 @@ fn queued(ui: &mut egui::Ui, chat: &AcpThread, is_streaming: bool, intents: &mut
             Card::new().small().show(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let remove = ui.add(
-                        Button::icon_only(BuiltinIcon::Close, "Remove queued message").ghost(),
+                        Button::icon_only(icons::CLOSE, "Remove queued message").ghost(),
                     );
                     if remove.clicked() {
                         intents.push(AcpIntent::RemoveQueued(idx));
@@ -400,9 +400,9 @@ fn attached(ui: &mut egui::Ui, rt: &mut AcpRuntime, supports_image: bool) {
         Row::new().wrap().gap(Space::Sm).show(ui, |ui| {
             for (idx, attachment) in rt.attachments.iter().enumerate() {
                 let icon = if attachment.is_image() {
-                    BuiltinIcon::ViewerImage
+                    icons::VIEWER_IMAGE
                 } else {
-                    BuiltinIcon::Text
+                    icons::TEXT
                 };
                 let unsupported = attachment.is_image() && !supports_image;
                 let tone = if unsupported {
@@ -422,7 +422,7 @@ fn attached(ui: &mut egui::Ui, rt: &mut AcpRuntime, supports_image: bool) {
                             (&chip).tip("Agent does not advertise ACP image support");
                         }
                         let close = ui.add(
-                            Button::icon_only(BuiltinIcon::Close, "Remove attachment").ghost(),
+                            Button::icon_only(icons::CLOSE, "Remove attachment").ghost(),
                         );
                         if close.clicked() {
                             remove = Some(idx);
@@ -441,7 +441,7 @@ fn attached(ui: &mut egui::Ui, rt: &mut AcpRuntime, supports_image: bool) {
         let mut dismiss = false;
         Row::new().gap(Space::Xs).show(ui, |ui| {
             ui.add(Text::small(err).tone(Tone::Warning).wrap());
-            let close = ui.add(Button::icon_only(BuiltinIcon::Close, "Dismiss").ghost());
+            let close = ui.add(Button::icon_only(icons::CLOSE, "Dismiss").ghost());
             if close.clicked() {
                 dismiss = true;
             }
@@ -634,9 +634,9 @@ fn draw_plan_strip(
         .find(|e| e.status == PlanEntryStatus::InProgress);
 
     let icon = if *expanded {
-        BuiltinIcon::ChevronDown
+        icons::CHEVRON_DOWN
     } else {
-        BuiltinIcon::ChevronRight
+        icons::CHEVRON_RIGHT
     };
     let header_label = match active {
         Some(entry) if !*expanded => {

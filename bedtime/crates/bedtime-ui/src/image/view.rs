@@ -5,7 +5,7 @@
 //! smoothing).
 use super::{Decoded, ImageTransform};
 use crate::ContextMenuExt as _;
-use crate::{BuiltinIcon, Floating, UiContext, egui, theme};
+use crate::{Floating, UiContext, egui, icons, theme};
 use crate::{MenuItem, Separator, Space, Submenu};
 use bevy::prelude::Reflect;
 use std::sync::Arc;
@@ -202,25 +202,25 @@ impl ImageView {
                 |f| {
                     if animated {
                         let (icon, tip) = if paused {
-                            (BuiltinIcon::Play, "Play (Space)")
+                            (icons::PLAY, "Play (Space)")
                         } else {
-                            (BuiltinIcon::Pause, "Pause (Space)")
+                            (icons::PAUSE, "Pause (Space)")
                         };
                         if f.floating_button(icon, tip).clicked() {
                             asked.toggle_play = true;
                         }
                     }
-                    if f.floating_button(BuiltinIcon::Minus, "Zoom Out").clicked() {
+                    if f.floating_button(icons::MINUS, "Zoom Out").clicked() {
                         asked.zoom = Some(false);
                     }
                     let label = f.floating_label(format!("{:.0}%", scale * 100.0));
                     if label.interact(egui::Sense::click()).clicked() {
                         asked.actual = true;
                     }
-                    if f.floating_button(BuiltinIcon::Plus, "Zoom In").clicked() {
+                    if f.floating_button(icons::PLUS, "Zoom In").clicked() {
                         asked.zoom = Some(true);
                     }
-                    if f.floating_button(BuiltinIcon::Fit, "Fit (Double-Click)")
+                    if f.floating_button(icons::FIT, "Fit (Double-Click)")
                         .clicked()
                     {
                         asked.fit = true;

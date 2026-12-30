@@ -4,7 +4,8 @@
 //! Space plays and pauses, Left and Right skip five seconds. The output
 //! device opens the first time something plays.
 use bedtime_ui::ContextMenuExt as _;
-use bedtime_ui::{BuiltinIcon, Floating, UiContext, egui, theme};
+use bedtime_ui::icons::{LAYERS, PAUSE, PLAY, REPEAT, VOLUME, VOLUME_OFF, WAVEFORM};
+use bedtime_ui::{Floating, IconPack, IconRegistryAppExt, IconTier, UiContext, egui, theme};
 use bedtime_ui::{MenuItem, Separator, Slider, Space};
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -14,6 +15,7 @@ use bedtime_workbench::{
 use bevy::prelude::*;
 use std::{sync::Arc, time::Duration};
 
+pub mod icons;
 mod sound;
 pub use sound::{Analysis, BINS, FLOOR_DB, PEAK_HOP, SUPPORTED_EXTENSIONS, Sound, decoder};
 
@@ -25,11 +27,15 @@ pub const AUDIO: bedtime_workbench::FormatId = bedtime_workbench::FormatId("audi
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         use bedtime_workbench::{Format, FormatsAppExt};
-        app.register_type::<AudioPanel>()
-            .insert_non_send(Speakers::default())
-            .register_format(Format::new(AUDIO).extensions(SUPPORTED_EXTENSIONS.iter().copied()))
-            .register_viewer::<Sound, AudioPanel>("Audio")
-            .formats([AUDIO]);
+        app.register_icon_pack(
+            IconTier::Library,
+            IconPack::embedded("bedtime-audio", icons::PACK),
+        )
+        .register_type::<AudioPanel>()
+        .insert_non_send(Speakers::default())
+        .register_format(Format::new(AUDIO).extensions(SUPPORTED_EXTENSIONS.iter().copied()))
+        .register_viewer::<Sound, AudioPanel>("Audio")
+        .formats([AUDIO]);
     }
 }
 
@@ -375,23 +381,21 @@ fn draw(
         .shown(!playing)
         .show(&mut frame, |f| {
             let (icon, tip) = if playing {
-                (BuiltinIcon::Pause, "Pause (Space)")
+                (PAUSE, "Pause (Space)")
             } else {
-                (BuiltinIcon::Play, "Play (Space)")
+                (PLAY, "Play (Space)")
             };
             if f.floating_button(icon, tip).clicked() {
                 asked.toggle = true;
             }
             f.floating_label(format!("{} / {}", time(position), time(sound.duration)));
-            if f.floating_toggle(BuiltinIcon::Repeat, "Loop", audio.looping)
-                .clicked()
-            {
+            if f.floating_toggle(REPEAT, "Loop", audio.looping).clicked() {
                 audio.looping = !audio.looping;
             }
             let icon = if audio.volume <= 0.0 {
-                BuiltinIcon::VolumeOff
+                VOLUME_OFF
             } else {
-                BuiltinIcon::Volume
+                VOLUME
             };
             let volume = f.floating_button(icon, "Volume");
             egui::Popup::menu(&volume)
@@ -409,9 +413,9 @@ fn draw(
         });
     Floating::new(id.with("views"), rect, egui::Align2::RIGHT_TOP).show(&mut frame, |f| {
         for (view, icon, tip) in [
-            (AudioView::Waveform, BuiltinIcon::Waveform, "Waveform"),
-            (AudioView::Spectrum, BuiltinIcon::Spectrum, "Spectrum"),
-            (AudioView::Spectrogram, BuiltinIcon::Layers, "Spectrogram"),
+            (AudioView::Waveform, WAVEFORM, "Waveform"),
+            (AudioView::Spectrum, icons::SPECTRUM, "Spectrum"),
+            (AudioView::Spectrogram, LAYERS, "Spectrogram"),
         ] {
             if f.floating_toggle(icon, tip, audio.view == view).clicked() {
                 audio.view = view;

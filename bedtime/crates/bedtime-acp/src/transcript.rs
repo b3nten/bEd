@@ -9,8 +9,9 @@ use crate::{
 use agent_client_protocol::v1::schema::{
     ContentBlock, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
 };
+use bedtime_ui::IconKey;
 use bedtime_ui::{
-    BuiltinIcon, Button, Card, Row, Space, Spinner, Text, TextRole, Tip, Tone, UiContext, egui,
+    Button, Card, Row, Space, Spinner, Text, TextRole, Tip, Tone, UiContext, egui, icons,
     markdown::{MarkdownStyle, MarkdownView},
     theme,
 };
@@ -157,9 +158,9 @@ fn draw_transcript_item(
         }
         TranscriptItem::Thought { text, expanded } => {
             let icon = if *expanded {
-                BuiltinIcon::ChevronDown
+                icons::CHEVRON_DOWN
             } else {
-                BuiltinIcon::ChevronRight
+                icons::CHEVRON_RIGHT
             };
             let title = if is_streaming_last {
                 "Thinking…".to_owned()
@@ -210,9 +211,9 @@ fn draw_transcript_item(
             let label = compact_tool_label(call);
             let icon = if has_details {
                 if *expanded {
-                    BuiltinIcon::ChevronDown
+                    icons::CHEVRON_DOWN
                 } else {
-                    BuiltinIcon::ChevronRight
+                    icons::CHEVRON_RIGHT
                 }
             } else {
                 tool_kind_icon(call.kind)
@@ -374,15 +375,15 @@ fn draw_permission_card(ui: &mut egui::Ui, perm: &PendingPermission) -> Option<O
     chosen
 }
 
-fn tool_kind_icon(kind: ToolKind) -> BuiltinIcon {
+fn tool_kind_icon(kind: ToolKind) -> IconKey {
     match kind {
-        ToolKind::Execute => BuiltinIcon::Terminal,
-        ToolKind::Search => BuiltinIcon::Search,
-        ToolKind::Edit | ToolKind::Move => BuiltinIcon::Code,
-        ToolKind::Read => BuiltinIcon::Text,
-        ToolKind::Delete => BuiltinIcon::Trash,
-        ToolKind::SwitchMode => BuiltinIcon::Sliders,
-        _ => BuiltinIcon::Box,
+        ToolKind::Execute => icons::TERMINAL,
+        ToolKind::Search => icons::SEARCH,
+        ToolKind::Edit | ToolKind::Move => icons::CODE,
+        ToolKind::Read => icons::TEXT,
+        ToolKind::Delete => icons::TRASH,
+        ToolKind::SwitchMode => icons::SLIDERS,
+        _ => icons::BOX,
     }
 }
 

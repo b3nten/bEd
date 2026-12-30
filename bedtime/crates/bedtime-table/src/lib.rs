@@ -9,7 +9,7 @@
 //! and Save work as for any file. Edits change only the text they need to.
 use bedtime_document::TextBuffer;
 use bedtime_ui::ContextMenuExt as _;
-use bedtime_ui::{BuiltinIcon, Floating, UiContext, egui, theme};
+use bedtime_ui::{Floating, UiContext, egui, icons, theme};
 use bedtime_ui::{MenuItem, Separator, Space, Spinner, TextField};
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -589,7 +589,7 @@ fn draw(
                     state.filtering = false;
                     state.filter.clear();
                 }
-                if f.floating_button(BuiltinIcon::Close, "Clear Filter (Escape)")
+                if f.floating_button(icons::CLOSE, "Clear Filter (Escape)")
                     .clicked()
                 {
                     state.filtering = false;
@@ -597,7 +597,7 @@ fn draw(
                 }
             } else if f
                 .floating_toggle(
-                    BuiltinIcon::Filter,
+                    icons::FILTER,
                     "Filter Rows (Cmd+F)",
                     !state.filter.is_empty(),
                 )

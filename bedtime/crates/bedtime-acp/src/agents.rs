@@ -12,8 +12,8 @@ use crate::{
 };
 use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{
-    BuiltinIcon, Button, ListRow, MenuItem, PanelUi, Row, Space, Spinner, Text, Tip, Tone,
-    UiContext, draw, egui,
+    Button, ListRow, MenuItem, PanelUi, Row, Space, Spinner, Text, Tip, Tone,
+    UiContext, draw, egui, icons,
 };
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -209,9 +209,9 @@ fn client_header(
 ) {
     Row::new().show(ui, |ui| {
         let chevron = if open {
-            BuiltinIcon::ChevronDown
+            icons::CHEVRON_DOWN
         } else {
-            BuiltinIcon::ChevronRight
+            icons::CHEVRON_RIGHT
         };
         if ui.add(Button::new(name).icon(chevron).ghost()).clicked() {
             let name = name.to_owned();
@@ -239,7 +239,7 @@ fn client_header(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let new_chat =
-                ui.add(Button::icon_only(BuiltinIcon::Plus, format!("New {name} chat")).ghost());
+                ui.add(Button::icon_only(icons::PLUS, format!("New {name} chat")).ghost());
             (&new_chat).tip(format!("New {name} chat"));
             if new_chat.clicked() {
                 let name = name.to_owned();
@@ -259,7 +259,7 @@ fn client_header(
                 ConnectionStatus::Connected if connection.capabilities.can_list_sessions => {
                     let refresh = ui.add(
                         Button::icon_only(
-                            BuiltinIcon::RefreshCw,
+                            icons::REFRESH_CW,
                             format!("Refresh {name} sessions"),
                         )
                         .ghost(),
@@ -274,7 +274,7 @@ fn client_header(
                 }
                 ConnectionStatus::Error(_) => {
                     let retry = ui.add(
-                        Button::icon_only(BuiltinIcon::RefreshCw, format!("Reconnect {name}"))
+                        Button::icon_only(icons::REFRESH_CW, format!("Reconnect {name}"))
                             .ghost(),
                     );
                     (&retry).tip("Restart agent connection");

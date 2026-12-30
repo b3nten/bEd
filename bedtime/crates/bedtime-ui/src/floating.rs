@@ -104,7 +104,7 @@ impl UiFrame<'_> {
     /// "Fit (Double-Click)" is "Fit".
     pub fn floating_button(
         &mut self,
-        icon: impl Into<crate::IconSource>,
+        icon: impl Into<crate::IconKey>,
         tooltip: &str,
     ) -> egui::Response {
         self.floating_tool(icon, tooltip, false)
@@ -112,7 +112,7 @@ impl UiFrame<'_> {
 
     fn floating_tool(
         &mut self,
-        icon: impl Into<crate::IconSource>,
+        icon: impl Into<crate::IconKey>,
         tooltip: &str,
         on: bool,
     ) -> egui::Response {
@@ -124,7 +124,7 @@ impl UiFrame<'_> {
     /// A toggled icon button for a floating bar: it looks chosen while on.
     pub fn floating_toggle(
         &mut self,
-        icon: impl Into<crate::IconSource>,
+        icon: impl Into<crate::IconKey>,
         tooltip: &str,
         on: bool,
     ) -> egui::Response {

@@ -1,4 +1,4 @@
-use crate::{IconSource, ambient, motion, theme, tokens::*};
+use crate::{IconKey, ambient, motion, theme, tokens::*};
 
 /// What a button is for, as a look.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,14 +21,14 @@ impl Variant {
 /// A button: text, an icon, or both.
 ///
 /// ```ignore
-/// if ui.add(Button::new("Save").primary().icon(BuiltinIcon::Save)).clicked() { … }
+/// if ui.add(Button::new("Save").primary().icon(crate::icons::SAVE)).clicked() { … }
 /// ```
 #[must_use = "a button does nothing until it's added to a Ui"]
 pub struct Button {
     text: String,
     /// What it's called when it shows no text.
     label: String,
-    icon: Option<IconSource>,
+    icon: Option<IconKey>,
     variant: Variant,
     fill_width: bool,
     align: egui::Align,
@@ -62,7 +62,7 @@ impl Button {
 
     /// A square button of an icon alone. `label` names it for accessibility
     /// and scripts.
-    pub fn icon_only(icon: impl Into<IconSource>, label: impl Into<String>) -> Self {
+    pub fn icon_only(icon: impl Into<IconKey>, label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
             icon: Some(icon.into()),
@@ -71,7 +71,7 @@ impl Button {
     }
 
     /// An icon before the text.
-    pub fn icon(mut self, icon: impl Into<IconSource>) -> Self {
+    pub fn icon(mut self, icon: impl Into<IconKey>) -> Self {
         self.icon = Some(icon.into());
         self
     }

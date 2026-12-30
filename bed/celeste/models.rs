@@ -6,8 +6,8 @@
 //! server; the panel sends the chosen [`ModelConfig`] (or favourite change) as
 //! an intent.
 use bedtime::ui::{
-    BuiltinIcon, Button, Control, MenuItem, Row, Space, Spinner, Text, TextField, Tip as _, Tone,
-    UiContext, egui, theme,
+    Button, Control, MenuItem, Row, Space, Spinner, Text, TextField, Tip as _, Tone, UiContext,
+    egui, icons, theme,
 };
 use bevy::prelude::Entity;
 use celeste_client::{ModelConfig, ProviderInfo};
@@ -306,7 +306,7 @@ pub fn draw(
                 ui.add(Text::heading(title));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add(Button::icon_only(BuiltinIcon::Close, "Close picker").ghost())
+                        .add(Button::icon_only(icons::CLOSE, "Close picker").ghost())
                         .clicked()
                     {
                         outcome = Some(PickerOutcome::Cancelled);
@@ -336,7 +336,7 @@ pub fn draw(
                 TextField::new(&mut picker.query)
                     .id(search_id)
                     .hint("Search models or enter provider:model")
-                    .icon(BuiltinIcon::Search)
+                    .icon(icons::SEARCH)
                     .fill_width(),
             );
             if opening {

@@ -7,7 +7,7 @@ use crate::{
     thread::AcpThread,
     worker::ApprovalMode,
 };
-use bedtime_ui::BuiltinIcon;
+use bedtime_ui::{IconKey, icons};
 use bedtime_workbench::status::{PanelStatus, Tone};
 use bevy::prelude::*;
 
@@ -37,13 +37,13 @@ pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
 fn summarize(
     thread: &AcpThread,
     connection: &AcpConnection,
-) -> Vec<(BuiltinIcon, Tone, String, Option<String>)> {
+) -> Vec<(IconKey, Tone, String, Option<String>)> {
     let mut pieces = Vec::new();
 
     match &connection.status {
         ConnectionStatus::Connecting => {
             pieces.push((
-                BuiltinIcon::RefreshCw,
+                icons::REFRESH_CW,
                 Tone::Weak,
                 "connecting…".to_owned(),
                 None,
@@ -51,7 +51,7 @@ fn summarize(
         }
         ConnectionStatus::Error(err) => {
             pieces.push((
-                BuiltinIcon::CircleAlert,
+                icons::CIRCLE_ALERT,
                 Tone::Error,
                 "disconnected".to_owned(),
                 Some(err.clone()),
@@ -59,9 +59,9 @@ fn summarize(
         }
         ConnectionStatus::Connected => {
             if let Some(model) = thread.model_name() {
-                pieces.push((BuiltinIcon::Bot, Tone::Weak, model, None));
+                pieces.push((icons::BOT, Tone::Weak, model, None));
             } else if let Some(info) = &connection.agent_info {
-                pieces.push((BuiltinIcon::Bot, Tone::Weak, info.clone(), None));
+                pieces.push((icons::BOT, Tone::Weak, info.clone(), None));
             }
         }
         ConnectionStatus::Idle => {}
@@ -69,7 +69,7 @@ fn summarize(
 
     if thread.approval_mode == ApprovalMode::AutoApprove {
         pieces.push((
-            BuiltinIcon::CircleAlert,
+            icons::CIRCLE_ALERT,
             Tone::Warning,
             "auto-approve".to_owned(),
             Some("Tool calls are automatically approved".to_owned()),
@@ -77,7 +77,7 @@ fn summarize(
     }
 
     if let Some(usage) = &thread.usage {
-        pieces.push((BuiltinIcon::Layers, Tone::Weak, format_usage(usage), None));
+        pieces.push((icons::LAYERS, Tone::Weak, format_usage(usage), None));
     }
 
     let pending_perms = thread.pending_permissions.len();
@@ -87,10 +87,10 @@ fn summarize(
         } else {
             format!("{pending_perms} permissions needed")
         };
-        pieces.push((BuiltinIcon::Lock, Tone::Warning, label, None));
+        pieces.push((icons::LOCK, Tone::Warning, label, None));
     } else if thread.streaming {
         pieces.push((
-            BuiltinIcon::RefreshCw,
+            icons::REFRESH_CW,
             Tone::Normal,
             "working…".to_owned(),
             None,

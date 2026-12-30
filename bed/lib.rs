@@ -25,6 +25,7 @@ use bevy::{app::PluginGroupBuilder, prelude::*};
 pub mod celeste;
 pub mod git;
 pub mod mascots;
+pub mod pixel_icons;
 pub mod runtime;
 pub mod search;
 pub mod settings;

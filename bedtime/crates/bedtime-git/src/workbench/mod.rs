@@ -15,6 +15,7 @@ use crate::{
     CommitMode, DiffSide, Operation, Output, StatusEntry, failure::remedies,
     repository::execute_with_cancel,
 };
+use bedtime_ui::{IconPack, IconRegistryAppExt, IconTier};
 use bedtime_workbench::*;
 use bevy::prelude::*;
 use std::{
@@ -45,6 +46,10 @@ impl bedtime_workbench::ShowPanel for GitPanel {
 pub struct GitPlugin;
 impl Plugin for GitPlugin {
     fn build(&self, app: &mut App) {
+        app.register_icon_pack(
+            IconTier::Library,
+            IconPack::embedded("bedtime-git", crate::icons::PACK),
+        );
         bedtime_workbench::status::StatusAppExt::add_global_status(app, status::global_item);
         app.register_type::<GitPanel>()
             .add_panel::<GitPanel>()

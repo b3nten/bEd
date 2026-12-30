@@ -24,8 +24,9 @@ pub struct BedWindowPlugin;
 
 impl Plugin for BedWindowPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<titlebar::TitlebarIcons>()
-            .register_setting::<titlebar::WindowMenu>()
+        titlebar::icons::install(app);
+        crate::pixel_icons::install(app);
+        app.register_setting::<titlebar::WindowMenu>()
             .register_setting::<titlebar::CompactMenu>()
             .add_systems(Startup, setup)
             // The native menu bar is installed (or not) after startup.

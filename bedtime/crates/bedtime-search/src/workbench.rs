@@ -7,11 +7,16 @@
 //! documents as an undoable edit (left unsaved), other files on disk if they
 //! haven't changed since they were searched. The results follow unsaved edits.
 use crate::engine::{FileMatches, MAX_MATCHES, Match, Matcher, OpenFiles, SearchQuery, Summary};
+use crate::icons::{REPLACE, REPLACE_ALL};
 use bedtime_document::{BufferEdit, TextBuffer};
 use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::Tip;
-use bedtime_ui::{BuiltinIcon, UiContext, ViewUi, draw, egui, theme::color, tree};
+use bedtime_ui::icons::{CLOSE, FILTER};
 use bedtime_ui::{Button, MenuItem, Row, Separator, Space, Spinner, Text, TextField, Toggle};
+use bedtime_ui::{
+    IconKey, IconPack, IconRegistryAppExt, IconTier, UiContext, ViewUi, draw, egui, theme::color,
+    tree,
+};
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
 use bedtime_workbench::{
@@ -32,30 +37,34 @@ pub struct SearchPlugin;
 
 impl Plugin for SearchPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<SearchPanel>()
-            .register_type::<SearchQuery>()
-            .register_action::<SearchWorkspace>()
-            .add_action_handler::<NextResult>(Handler::new(|world, invocation| {
-                step_result(world, invocation, true)
-            }))
-            .add_action_handler::<PreviousResult>(Handler::new(|world, invocation| {
-                step_result(world, invocation, false)
-            }))
-            .add_menu_item::<SearchWorkspace>(StandardMenu::Edit, "find")
-            .add_menu_item::<NextResult>(StandardMenu::Edit, "find")
-            .add_menu_item::<PreviousResult>(StandardMenu::Edit, "find")
-            .init_resource::<Intents>()
-            .add_systems(
-                Update,
-                (
-                    apply_intents,
-                    start_searches,
-                    collect_results,
-                    collect_replacements,
-                )
-                    .chain()
-                    .in_set(SearchSystems),
-            );
+        app.register_icon_pack(
+            IconTier::Library,
+            IconPack::embedded("bedtime-search", crate::icons::PACK),
+        )
+        .register_type::<SearchPanel>()
+        .register_type::<SearchQuery>()
+        .register_action::<SearchWorkspace>()
+        .add_action_handler::<NextResult>(Handler::new(|world, invocation| {
+            step_result(world, invocation, true)
+        }))
+        .add_action_handler::<PreviousResult>(Handler::new(|world, invocation| {
+            step_result(world, invocation, false)
+        }))
+        .add_menu_item::<SearchWorkspace>(StandardMenu::Edit, "find")
+        .add_menu_item::<NextResult>(StandardMenu::Edit, "find")
+        .add_menu_item::<PreviousResult>(StandardMenu::Edit, "find")
+        .init_resource::<Intents>()
+        .add_systems(
+            Update,
+            (
+                apply_intents,
+                start_searches,
+                collect_results,
+                collect_replacements,
+            )
+                .chain()
+                .in_set(SearchSystems),
+        );
     }
 }
 
@@ -1396,18 +1405,14 @@ fn fields(
         }
         let mut frame = context.frame(ui);
         if frame
-            .floating_toggle(BuiltinIcon::Replace, "Replace", search.replacing)
+            .floating_toggle(REPLACE, "Replace", search.replacing)
             .clicked()
         {
             search.replacing = !search.replacing;
             state.confirming = false;
         }
         if frame
-            .floating_toggle(
-                BuiltinIcon::Filter,
-                "Include and Exclude Files",
-                search.filtering,
-            )
+            .floating_toggle(FILTER, "Include and Exclude Files", search.filtering)
             .clicked()
         {
             search.filtering = !search.filtering;
@@ -1431,7 +1436,7 @@ fn fields(
             ui.add_enabled_ui(ready, |ui| {
                 if context
                     .frame(ui)
-                    .floating_button(BuiltinIcon::ReplaceAll, "Replace All…")
+                    .floating_button(REPLACE_ALL, "Replace All…")
                     .clicked()
                 {
                     // Asked first: see `status`.
@@ -1744,7 +1749,7 @@ fn row_buttons(
     ui: &mut egui::Ui,
     context: &UiContext<'_>,
     rect: egui::Rect,
-    buttons: &[(BuiltinIcon, &str)],
+    buttons: &[(&IconKey, &str)],
 ) -> Option<usize> {
     let width = button_width(ui, context);
     let mut clicked = None;
@@ -1885,7 +1890,7 @@ fn file_row(
         );
     }
     if hovered {
-        if row_buttons(ui, context, rect, &[(BuiltinIcon::Close, "Dismiss")]).is_some() {
+        if row_buttons(ui, context, rect, &[(&CLOSE, "Dismiss")]).is_some() {
             *ask = Some(Ask::Dismiss((file, None)));
         }
     } else {
@@ -1944,13 +1949,10 @@ fn match_row(
     // The buttons sit over the row's end, without moving anything.
     let hovered = ui.rect_contains_pointer(rect);
     let replaces = search.replacing && state.task.is_none() && state.replacing.is_none();
-    let buttons: &[(BuiltinIcon, &str)] = match (hovered, replaces) {
+    let buttons: &[(&IconKey, &str)] = match (hovered, replaces) {
         (false, _) => &[],
-        (true, false) => &[(BuiltinIcon::Close, "Dismiss")],
-        (true, true) => &[
-            (BuiltinIcon::Close, "Dismiss"),
-            (BuiltinIcon::Replace, "Replace"),
-        ],
+        (true, false) => &[(&CLOSE, "Dismiss")],
+        (true, true) => &[(&CLOSE, "Dismiss"), (&REPLACE, "Replace")],
     };
     let right = rect.right() - 8.0 - row_buttons_width(ui, context, buttons.len());
     let x = rect.left() + tree::INSET + tree::INDENT + 18.0;

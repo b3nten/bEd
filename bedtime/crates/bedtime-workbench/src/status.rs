@@ -2,8 +2,8 @@
 //! Both outer regions use the same item model: drop labels before counts.
 //! The middle shares space between ongoing activities and recent notifications.
 use crate::*;
-use bedtime_ui::IconSource;
-use bedtime_ui::{BuiltinIcon, Space, Spinner, Table, Text, Tip, UiContext, egui, theme};
+use bedtime_ui::IconKey;
+use bedtime_ui::{Space, Spinner, Table, Text, Tip, UiContext, egui, icons, theme};
 use bevy::prelude::*;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -63,7 +63,7 @@ impl Status {
     pub fn items(&self) -> &[StatusItem] {
         &self.0
     }
-    pub fn item(&mut self, icon: impl Into<IconSource>) -> &mut StatusItem {
+    pub fn item(&mut self, icon: impl Into<IconKey>) -> &mut StatusItem {
         self.0.push(StatusItem {
             icon: icon.into(),
             text: None,
@@ -97,7 +97,7 @@ enum Detail {
 
 #[derive(Debug)]
 pub struct StatusItem {
-    icon: IconSource,
+    icon: IconKey,
     count: Option<usize>,
     tooltip: Option<String>,
     spinning: bool,
@@ -295,9 +295,9 @@ pub fn panel_status(world: &World) -> Status {
         && !instance.title.trim().is_empty()
     {
         let icon = world
-            .get::<IconSource>(panel)
+            .get::<IconKey>(panel)
             .cloned()
-            .unwrap_or_else(|| BuiltinIcon::PanelLeft.into());
+            .unwrap_or_else(|| icons::PANEL_LEFT);
         status.item(icon).text(instance.title.trim());
     }
     status
@@ -386,7 +386,7 @@ fn updates(world: &World) -> Status {
     if let Some(active) = world.get_resource::<StatusActivity>() {
         for (source, doing) in active.iter() {
             updates
-                .item(BuiltinIcon::RefreshCw)
+                .item(icons::REFRESH_CW)
                 .text(format!("{source}: {doing}"))
                 .spinning = true;
         }
@@ -397,9 +397,9 @@ fn updates(world: &World) -> Status {
                 continue;
             };
             let (icon, tone) = match note.level {
-                NotificationLevel::Error => (BuiltinIcon::CircleAlert, Tone::Error),
-                NotificationLevel::Warning => (BuiltinIcon::CircleAlert, Tone::Warning),
-                NotificationLevel::Info => (BuiltinIcon::Info, Tone::Normal),
+                NotificationLevel::Error => (icons::CIRCLE_ALERT, Tone::Error),
+                NotificationLevel::Warning => (icons::CIRCLE_ALERT, Tone::Warning),
+                NotificationLevel::Info => (icons::INFO, Tone::Normal),
             };
             if updates
                 .0
@@ -711,7 +711,7 @@ mod tests {
         app.add_plugins(AppCorePlugins)
             .add_panel_status::<Plain>(noop)
             .add_panel_status::<Described>(|_, _, s| {
-                s.item(BuiltinIcon::Code).text("Rust");
+                s.item(icons::CODE).text("Rust");
             });
         let world = app.world_mut();
         let layout = crate::tests::layout(world);
@@ -736,7 +736,7 @@ mod tests {
     fn counts_survive_compaction_and_rows_set_severity() {
         let mut status = Status::default();
         status
-            .item(BuiltinIcon::Diagnostics)
+            .item(icons::DIAGNOSTICS)
             .count(2)
             .row("Rust", "2 errors")
             .tone(Tone::Error);
@@ -755,7 +755,7 @@ mod tests {
     fn updates_reserve_overflow_and_limit_visible_count() {
         let mut status = Status::default();
         for _ in 0..4 {
-            status.item(BuiltinIcon::Info);
+            status.item(icons::INFO);
         }
         let mut items: Vec<_> = status
             .items()

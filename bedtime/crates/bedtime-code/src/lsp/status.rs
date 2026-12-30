@@ -4,7 +4,6 @@
 //! status, and what servers are working on, reported as status activity.
 use super::{DocumentServer, LanguageServer, ServerStatus};
 use crate::editor::EditorPanel;
-use bedtime_ui::BuiltinIcon;
 use bedtime_workbench::status::{GlobalStatus, PanelStatus, StatusActivity, Tone};
 use bevy::prelude::*;
 use std::time::Duration;
@@ -33,7 +32,7 @@ pub fn global_item(world: &World, status: &mut GlobalStatus) {
             }
         }
     }
-    let item = status.item(BuiltinIcon::Diagnostics);
+    let item = status.item(bedtime_ui::icons::DIAGNOSTICS);
     item.heading("Language servers");
     for (entity, server) in servers {
         let [errors, warnings] = counts.get(&entity).copied().unwrap_or_default();
@@ -77,13 +76,13 @@ pub fn file_item(world: &World, panel: Entity, status: &mut PanelStatus) {
     if let Some(report) = &connection.diagnostics {
         let [errors, warnings, ..] = report.counts();
         if errors > 0 {
-            let item = status.item(BuiltinIcon::CircleAlert);
+            let item = status.item(bedtime_ui::icons::CIRCLE_ALERT);
             item.count(errors);
             item.tone(Tone::Error);
             item.tooltip(count_text(errors, "error"));
         }
         if warnings > 0 {
-            let item = status.item(BuiltinIcon::Diagnostics);
+            let item = status.item(bedtime_ui::icons::DIAGNOSTICS);
             item.count(warnings);
             item.tone(Tone::Warning);
             item.tooltip(count_text(warnings, "warning"));
@@ -93,7 +92,7 @@ pub fn file_item(world: &World, panel: Entity, status: &mut PanelStatus) {
         let server = world
             .get::<LanguageServer>(connection.server)
             .map_or("language server", |server| server.name());
-        let item = status.item(BuiltinIcon::CircleAlert);
+        let item = status.item(bedtime_ui::icons::CIRCLE_ALERT);
         item.text(format!("{server} error"));
         item.tone(Tone::Error);
         item.tooltip(error.clone());

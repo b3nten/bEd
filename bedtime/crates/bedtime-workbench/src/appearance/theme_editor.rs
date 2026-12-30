@@ -6,8 +6,8 @@ use crate::BedtimeWorldExt as _;
 use crate::{ActionInvocation, ActionResult, Handler, Panel, persistence::ReflectPersist};
 use bedtime_ui::Tip;
 use bedtime_ui::{
-    BuiltinIcon, Button, ColorField, Row, Segmented, Select, Separator, Space, Table, Text,
-    TextField, TextRole, UiContext, egui,
+    Button, ColorField, Row, Segmented, Select, Separator, Space, Table, Text,
+    TextField, TextRole, UiContext, egui, icons,
     theme::{Appearance, Palette, Rgba, Theme, ThemeFolder},
 };
 use bevy::prelude::*;
@@ -214,7 +214,7 @@ impl EditorState {
             };
             let small = |icon, label: &str| Button::icon_only(icon, label).ghost();
             let copy = ui
-                .add(small(BuiltinIcon::Plus, "Duplicate theme"))
+                .add(small(icons::PLUS, "Duplicate theme"))
                 .tip("Duplicate this theme under a new name");
             if copy.clicked() {
                 self.copy_name = Some(format!("{} Copy", draft.theme.name));
@@ -222,7 +222,7 @@ impl EditorState {
             }
             if shipped {
                 let reset = ui
-                    .add_enabled(differs, small(BuiltinIcon::RotateCcw, "Reset theme"))
+                    .add_enabled(differs, small(icons::ROTATE_CCW, "Reset theme"))
                     .tip(if differs {
                         "Reset this theme to the colors it shipped with"
                     } else {
@@ -233,7 +233,7 @@ impl EditorState {
                 }
             } else {
                 let delete = ui
-                    .add(small(BuiltinIcon::Trash, "Delete theme"))
+                    .add(small(icons::TRASH, "Delete theme"))
                     .tip("Delete this theme");
                 if delete.clicked() {
                     self.confirming_delete = true;

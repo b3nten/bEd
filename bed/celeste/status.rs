@@ -1,8 +1,7 @@
 //! Celeste in the global status bar: the angel and a busy chat count,
 //! shown while any are working or while approvals are waiting, with each
 //! chat's state on hover.
-use crate::titlebar::TitlebarIcons;
-use bedtime::ui::{BuiltinIcon, IconSource};
+use crate::titlebar;
 use bedtime::workbench::status::{GlobalStatus, Tone};
 use bevy::prelude::*;
 
@@ -38,11 +37,7 @@ pub fn global_item(world: &World, status: &mut GlobalStatus) {
         return;
     }
     chats.sort_by(|a, b| a.0.cmp(&b.0));
-    let icon = world
-        .get_resource::<TitlebarIcons>()
-        .map(|icons| IconSource::Asset(icons.celeste.clone()))
-        .unwrap_or(IconSource::Builtin(BuiltinIcon::Bot));
-    let item = status.item(icon);
+    let item = status.item(titlebar::icons::CELESTE);
     if busy > 0 {
         item.count(busy);
     }

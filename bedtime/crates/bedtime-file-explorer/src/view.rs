@@ -8,8 +8,8 @@ use crate::{
 use bedtime_filesystem::{EntryKind, operations::Operation};
 use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::{
-    Breadcrumbs, BuiltinIcon, MenuItem, Segmented, Select, Separator, Space, Submenu, Text,
-    TextField, Tone, UiContext, egui, theme::color, tree,
+    Breadcrumbs, IconKey, MenuItem, Segmented, Select, Separator, Space, Submenu, Text, TextField,
+    Tone, UiContext, egui, theme::color, tree,
 };
 use bedtime_workbench::{
     BedtimeWorldExt, Notification, Panel, PanelPresentation, PathOptions, ViewerId,
@@ -621,9 +621,9 @@ fn below(ui: &mut egui::Ui, floor: Option<f32>, draw: impl FnOnce(&mut egui::Ui)
 fn tree_row<'a>(context: &UiContext<'_>, row: &'a Row, view: &ExplorerView) -> tree::Row<'a> {
     let palette = &context.theme.palette;
     let icon = match row.kind {
-        EntryKind::Directory if row.expanded => BuiltinIcon::FolderOpen,
-        EntryKind::Directory => BuiltinIcon::Folder,
-        EntryKind::Symlink => BuiltinIcon::Extension,
+        EntryKind::Directory if row.expanded => bedtime_ui::icons::FOLDER_OPEN,
+        EntryKind::Directory => bedtime_ui::icons::FOLDER,
+        EntryKind::Symlink => crate::icons::EXTENSION,
         _ => file_icon(&row.path),
     };
     let ink = if row.error.is_some() {
@@ -757,22 +757,23 @@ pub fn file_kind(path: &Path) -> String {
         .unwrap_or("")
         .to_ascii_uppercase();
     let of = |kind: &str| format!("{extension} {kind}");
-    match file_icon(path) {
-        BuiltinIcon::Rust => "Rust source".into(),
-        BuiltinIcon::Python => "Python source".into(),
-        BuiltinIcon::Javascript => "JavaScript".into(),
-        BuiltinIcon::Typescript => "TypeScript".into(),
-        BuiltinIcon::Json => "JSON".into(),
-        BuiltinIcon::Markdown => "Markdown".into(),
-        BuiltinIcon::Bash => "Shell script".into(),
-        BuiltinIcon::Text => "Plain text".into(),
-        BuiltinIcon::Config => of("configuration"),
-        BuiltinIcon::Image => of("image"),
-        BuiltinIcon::Audio => of("audio"),
-        BuiltinIcon::Video => of("video"),
-        BuiltinIcon::Font => of("font"),
-        BuiltinIcon::Spreadsheet => of("table"),
-        BuiltinIcon::Box => of("3D model"),
+    let icon = file_icon(path);
+    match icon.as_str() {
+        key if key == crate::icons::RUST.as_str() => "Rust source".into(),
+        key if key == crate::icons::PYTHON.as_str() => "Python source".into(),
+        key if key == crate::icons::JAVASCRIPT.as_str() => "JavaScript".into(),
+        key if key == crate::icons::TYPESCRIPT.as_str() => "TypeScript".into(),
+        key if key == crate::icons::JSON.as_str() => "JSON".into(),
+        key if key == crate::icons::MARKDOWN.as_str() => "Markdown".into(),
+        key if key == crate::icons::BASH.as_str() => "Shell script".into(),
+        key if key == bedtime_ui::icons::TEXT.as_str() => "Plain text".into(),
+        key if key == crate::icons::CONFIG.as_str() => of("configuration"),
+        key if key == crate::icons::IMAGE.as_str() => of("image"),
+        key if key == crate::icons::AUDIO.as_str() => of("audio"),
+        key if key == crate::icons::VIDEO.as_str() => of("video"),
+        key if key == crate::icons::FONT.as_str() => of("font"),
+        key if key == crate::icons::SPREADSHEET.as_str() => of("table"),
+        key if key == bedtime_ui::icons::BOX.as_str() => of("3D model"),
         _ if extension.is_empty() => "File".into(),
         _ => of("file"),
     }
@@ -1445,32 +1446,32 @@ pub(crate) fn open_factory(path: PathBuf) -> bedtime_workbench::PanelFactory {
 pub use bedtime_workbench::open_files_factory;
 
 /// The icon for a file, by its extension. Does no I/O.
-pub fn file_icon(path: &Path) -> BuiltinIcon {
+pub fn file_icon(path: &Path) -> IconKey {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
     match extension.as_str() {
-        "rs" => BuiltinIcon::Rust,
-        "py" => BuiltinIcon::Python,
-        "js" | "mjs" => BuiltinIcon::Javascript,
-        "ts" => BuiltinIcon::Typescript,
-        "json" => BuiltinIcon::Json,
-        "toml" | "ini" | "ron" => BuiltinIcon::Config,
-        "md" => BuiltinIcon::Markdown,
+        "rs" => crate::icons::RUST,
+        "py" => crate::icons::PYTHON,
+        "js" | "mjs" => crate::icons::JAVASCRIPT,
+        "ts" => crate::icons::TYPESCRIPT,
+        "json" => crate::icons::JSON,
+        "toml" | "ini" | "ron" => crate::icons::CONFIG,
+        "md" => crate::icons::MARKDOWN,
         "png" | "apng" | "jpg" | "jpeg" | "jfif" | "svg" | "webp" | "gif" | "bmp" | "ico"
         | "tif" | "tiff" | "tga" | "qoi" | "dds" | "hdr" | "exr" | "pnm" | "ppm" | "pgm"
-        | "pbm" => BuiltinIcon::Image,
+        | "pbm" => crate::icons::IMAGE,
         "mp3" | "wav" | "wave" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "aif" | "aiff"
-        | "caf" => BuiltinIcon::Audio,
-        "mp4" | "m4v" | "mov" | "qt" | "3gp" | "mkv" | "webm" | "avi" => BuiltinIcon::Video,
-        "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => BuiltinIcon::Font,
-        "csv" | "tsv" | "tab" => BuiltinIcon::Spreadsheet,
-        "gltf" | "glb" | "stl" | "obj" | "fbx" => BuiltinIcon::Box,
-        "sh" => BuiltinIcon::Bash,
-        "txt" => BuiltinIcon::Text,
-        _ => BuiltinIcon::Default,
+        | "caf" => crate::icons::AUDIO,
+        "mp4" | "m4v" | "mov" | "qt" | "3gp" | "mkv" | "webm" | "avi" => crate::icons::VIDEO,
+        "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => crate::icons::FONT,
+        "csv" | "tsv" | "tab" => crate::icons::SPREADSHEET,
+        "gltf" | "glb" | "stl" | "obj" | "fbx" => bedtime_ui::icons::BOX,
+        "sh" => crate::icons::BASH,
+        "txt" => bedtime_ui::icons::TEXT,
+        _ => crate::icons::DEFAULT,
     }
 }
 

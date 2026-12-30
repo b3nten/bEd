@@ -11,7 +11,8 @@ use bedtime_document::{
     DocumentSource, MemorySource, SourceError, SourceId, SourceLoad, SourceVersion, TextBuffer,
 };
 use bedtime_ui::Tip;
-use bedtime_ui::{BuiltinIcon, Button, Space, Spinner, Text, Tone, UiContext, egui, theme};
+use bedtime_ui::icons::CLOSE;
+use bedtime_ui::{Button, Space, Spinner, Text, Tone, UiContext, egui, theme};
 use bedtime_workbench::BedtimeWorldExt as _;
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -819,7 +820,7 @@ fn draw_detail(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     let close = ui
-                        .add(Button::icon_only(BuiltinIcon::Close, "Close details").ghost())
+                        .add(Button::icon_only(CLOSE, "Close details").ghost())
                         .tip("Close details");
                     if close.clicked() {
                         *asked = Some(Asked::Select(None));

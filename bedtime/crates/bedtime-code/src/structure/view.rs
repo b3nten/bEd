@@ -7,8 +7,9 @@ use super::{
 use crate::syntax::{AnalysisStatus, DocumentSyntax, Observation, ObservationKey};
 use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::Tip;
-use bedtime_ui::{BuiltinIcon, UiContext, egui, tree};
+use bedtime_ui::icons;
 use bedtime_ui::{Button, Control, MenuButton, MenuItem, Separator, Space, Text, TextField};
+use bedtime_ui::{UiContext, egui, tree};
 use bedtime_workbench::{BedtimeWorldExt, DocumentReference, PanelPresentation};
 use bevy::prelude::*;
 use std::ops::Range;
@@ -260,7 +261,7 @@ fn toolbar(
                 |ui| {
                     ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
                     let tool = |icon, name: &str| Button::icon_only(icon, name).ghost();
-                    let options = MenuButton::new(tool(BuiltinIcon::Sliders, "Structure options"))
+                    let options = MenuButton::new(tool(icons::SLIDERS, "Structure options"))
                         .keep_open()
                         .min_width(220.0)
                         .show(ui, |ui| {
@@ -326,7 +327,7 @@ fn toolbar(
 
                     (&options).tip("Structure options");
                     let pinned = pinned_title.is_some();
-                    let pin = ui.add(tool(BuiltinIcon::Pin, "Pin").selected(pinned));
+                    let pin = ui.add(tool(icons::PIN, "Pin").selected(pinned));
                     if let Some(title) = &pinned_title {
                         (&pin).tip(format!(
                             "Showing {title} — click to follow the focused editor"
@@ -348,7 +349,7 @@ fn toolbar(
 
                     if !state.filter.is_empty() {
                         let clear = ui
-                            .add(tool(BuiltinIcon::Close, "Clear the filter"))
+                            .add(tool(icons::CLOSE, "Clear the filter"))
                             .tip("Clear the filter");
                         if clear.clicked() {
                             state.filter.clear();

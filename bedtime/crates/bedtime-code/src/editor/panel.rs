@@ -5,7 +5,9 @@ use super::*;
 use bedtime_document::{TextOpenState, TextPosition};
 use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::UiContext;
-use bedtime_ui::{MenuItem, Separator, Space, Spinner, Text};
+use bedtime_ui::{
+    IconPack, IconRegistryAppExt as _, IconTier, MenuItem, Separator, Space, Spinner, Text,
+};
 use bedtime_workbench::PanelsAppExt as _;
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -143,6 +145,10 @@ impl Plugin for CodePlugin {
             ActionAppExt, MenusAppExt, StandardMenu,
             StandardMenu::{Edit, View},
         };
+        app.register_icon_pack(
+            IconTier::Library,
+            IconPack::embedded("bedtime-code", crate::icons::PACK),
+        );
         #[cfg(feature = "persistence")]
         {
             use bedtime_workbench::settings::SettingsAppExt;

@@ -6,7 +6,7 @@
 use bedtime_document::DocumentModel;
 use bedtime_filesystem::{ByteModel, FileModel};
 use bedtime_ui::ContextMenuExt as _;
-use bedtime_ui::{BuiltinIcon, Floating, UiFrame, theme};
+use bedtime_ui::{Floating, UiFrame, icons, theme};
 #[cfg(target_os = "macos")]
 use bedtime_ui::{Checkbox, MenuItem, Separator, Slider, Space};
 use bedtime_ui::{UiContext, egui};
@@ -427,9 +427,9 @@ fn draw(
         .shown(!is_playing)
         .show(&mut frame, |f| {
             let (icon, tip) = if is_playing {
-                (BuiltinIcon::Pause, "Pause (Space)")
+                (icons::PAUSE, "Pause (Space)")
             } else {
-                (BuiltinIcon::Play, "Play (Space)")
+                (icons::PLAY, "Play (Space)")
             };
             if f.floating_button(icon, tip).clicked() {
                 toggle = true;
@@ -452,15 +452,15 @@ fn draw(
                 }
             }
             f.floating_label(format!("{} / {}", time(now), time(duration)));
-            if f.floating_toggle(BuiltinIcon::Repeat, "Loop", settings.looping)
+            if f.floating_toggle(icons::REPEAT, "Loop", settings.looping)
                 .clicked()
             {
                 settings.looping = !settings.looping;
             }
             let icon = if settings.muted || settings.volume <= 0.0 {
-                BuiltinIcon::VolumeOff
+                icons::VOLUME_OFF
             } else {
-                BuiltinIcon::Volume
+                icons::VOLUME
             };
             let volume = f.floating_button(icon, "Volume (click the menu to mute)");
             egui::Popup::menu(&volume)

@@ -14,7 +14,7 @@ use bedtime::{
     automation::AutomationPlugin,
     persistence::ReflectPersist,
     ui::{
-        BuiltinIcon, MotionPolicy, UiContext,
+        MotionPolicy, UiContext, icons,
         layouts::{
             ErrorDialog, ErrorDialogWorldExt, InArea, LAYOUT_EXTENT, Panel, Place, SplitAxis,
         },
@@ -210,7 +210,7 @@ fn stories_panel(
         .show(ui, |ui| {
             ui.add(
                 TextField::new(&mut filter)
-                    .icon(BuiltinIcon::Search)
+                    .icon(icons::SEARCH)
                     .label("Filter stories")
                     .hint("Filter stories…")
                     .clearable()
@@ -348,7 +348,7 @@ impl Panel for Controls {
                         ui.add(Separator::new());
                         let example = &mut world.resource_mut::<Playground>().examples[selected];
                         ui.add(Text::title(example.preview.name()).wrap());
-                        let reset = Button::new("Reset story").icon(BuiltinIcon::RotateCcw);
+                        let reset = Button::new("Reset story").icon(icons::ROTATE_CCW);
                         if ui
                             .add(reset)
                             .tip("Restore this example and its controls, not app settings")
@@ -411,7 +411,7 @@ fn dialog(ui: &mut Ui, knobs: &mut Knobs) {
             .muted(),
     );
     if ui
-        .add(Button::new("Open dialog").icon(BuiltinIcon::CircleAlert))
+        .add(Button::new("Open dialog").icon(icons::CIRCLE_ALERT))
         .clicked()
     {
         draw::queue(ui, move |world: &mut World| {

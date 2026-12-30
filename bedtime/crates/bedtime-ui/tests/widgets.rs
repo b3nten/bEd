@@ -27,7 +27,7 @@ fn controls_share_one_size_and_labelled_buttons_have_a_minimum_width() {
         assert!(TextRole::Small.size(ui) < TextRole::Body.size(ui));
         assert!(TextRole::Heading.size(ui) > TextRole::Title.size(ui));
         // An icon alone is square.
-        let icon = ui.add(Button::icon_only(bedtime_ui::BuiltinIcon::Close, "Close"));
+        let icon = ui.add(Button::icon_only(bedtime_ui::icons::CLOSE, "Close"));
         assert_eq!(icon.rect.width(), icon.rect.height());
     });
 }
@@ -309,8 +309,8 @@ fn a_button_says_how_wide_it_will_be() {
         for button in [
             || Button::new("Cancel"),
             || Button::new("Send").primary().min_width(120.0),
-            || Button::new("New file").icon(bedtime_ui::BuiltinIcon::Plus),
-            || Button::icon_only(bedtime_ui::BuiltinIcon::Close, "Remove"),
+            || Button::new("New file").icon(bedtime_ui::icons::PLUS),
+            || Button::icon_only(bedtime_ui::icons::CLOSE, "Remove"),
         ] {
             let expected = button().width_in(ui);
             // egui snaps what it places to pixels.
@@ -890,7 +890,7 @@ fn breadcrumbs_hand_each_one_over_and_make_room_for_icons() {
     pass(|ui| {
         let before = ui.cursor().left();
         let _ = Breadcrumbs::new(names)
-            .icon(1, bedtime_ui::BuiltinIcon::Box, egui::Color32::WHITE)
+            .icon(1, bedtime_ui::icons::BOX, egui::Color32::WHITE)
             .show(ui);
         with_icon = ui.min_rect().right() - before;
     });

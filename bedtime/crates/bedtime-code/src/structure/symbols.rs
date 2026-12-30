@@ -2,7 +2,7 @@
 //! entries: their kinds' icons and colors, where the caret is among them,
 //! fuzzy matching, and the text after a name.
 use crate::syntax::{Observation, ObservationKey, OutlineNode};
-use bedtime_ui::{BuiltinIcon, theme::Rgba};
+use bedtime_ui::{IconKey, theme::Rgba};
 use std::{ops::Range, sync::Arc};
 
 /// The outline queries' kinds, in the groups Structure shows (and can hide).
@@ -74,18 +74,18 @@ impl Category {
         }
     }
 
-    pub fn icon(self) -> BuiltinIcon {
+    pub fn icon(self) -> IconKey {
         match self {
-            Category::Function => BuiltinIcon::SymbolFunction,
-            Category::Type => BuiltinIcon::Box,
-            Category::Interface => BuiltinIcon::SymbolInterface,
-            Category::Field | Category::Constant => BuiltinIcon::SymbolVariable,
-            Category::Variant => BuiltinIcon::SymbolVariant,
-            Category::Module => BuiltinIcon::SymbolModule,
-            Category::Macro => BuiltinIcon::SymbolMacro,
-            Category::Section => BuiltinIcon::SymbolSection,
-            Category::Element => BuiltinIcon::SymbolElement,
-            Category::Other => BuiltinIcon::SymbolRule,
+            Category::Function => crate::icons::SYMBOL_FUNCTION,
+            Category::Type => bedtime_ui::icons::BOX,
+            Category::Interface => crate::icons::SYMBOL_INTERFACE,
+            Category::Field | Category::Constant => crate::icons::SYMBOL_VARIABLE,
+            Category::Variant => crate::icons::SYMBOL_VARIANT,
+            Category::Module => crate::icons::SYMBOL_MODULE,
+            Category::Macro => crate::icons::SYMBOL_MACRO,
+            Category::Section => crate::icons::SYMBOL_SECTION,
+            Category::Element => crate::icons::SYMBOL_ELEMENT,
+            Category::Other => crate::icons::SYMBOL_RULE,
         }
     }
 

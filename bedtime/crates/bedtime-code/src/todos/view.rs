@@ -2,8 +2,9 @@
 //! Opening files comes back as `Intent`s, done by `apply` after drawing.
 use super::{Row, Scan, TodoLayout, TodoPanel, TodoSort, TodoState, scan::TAGS};
 use bedtime_ui::Tip;
-use bedtime_ui::{BuiltinIcon, UiContext, egui, theme, tree};
+use bedtime_ui::icons;
 use bedtime_ui::{Button, MenuButton, MenuItem, Separator, Space, Spinner, Text, TextField, Tone};
+use bedtime_ui::{UiContext, egui, theme, tree};
 use bedtime_workbench::PanelPresentation;
 use bevy::prelude::*;
 use std::sync::Arc;
@@ -138,13 +139,13 @@ fn toolbar(
                     ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
                     let tool = |icon, name: &str| Button::icon_only(icon, name).ghost();
 
-                    MenuButton::new(tool(BuiltinIcon::Sliders, "TODO options"))
+                    MenuButton::new(tool(icons::SLIDERS, "TODO options"))
                         .keep_open()
                         .show(ui, |ui| options_menu(ui, shown, state))
                         .tip("TODO options");
 
                     let tree_on = shown.layout == TodoLayout::Tree;
-                    let layout = ui.add(tool(BuiltinIcon::Folder, "Tree").selected(tree_on));
+                    let layout = ui.add(tool(icons::FOLDER, "Tree").selected(tree_on));
                     let label = if tree_on {
                         "Show as a list"
                     } else {
@@ -163,7 +164,7 @@ fn toolbar(
                         ui.add(Spinner::new());
                     } else {
                         let refresh = ui
-                            .add(tool(BuiltinIcon::RefreshCw, "Refresh"))
+                            .add(tool(icons::REFRESH_CW, "Refresh"))
                             .tip("Find TODOs again");
                         if refresh.clicked() {
                             state.refresh();
@@ -407,8 +408,8 @@ fn draw_rows(
                     } => {
                         let open = !state.collapsed.contains(path);
                         let icon = match row {
-                            Row::Folder { .. } if open => BuiltinIcon::FolderOpen,
-                            Row::Folder { .. } => BuiltinIcon::Folder,
+                            Row::Folder { .. } if open => icons::FOLDER_OPEN,
+                            Row::Folder { .. } => icons::FOLDER,
                             _ => bedtime_file_explorer::file_icon(std::path::Path::new(label)),
                         };
                         let tree_row = tree::Row {

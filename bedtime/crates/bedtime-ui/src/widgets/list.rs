@@ -1,5 +1,5 @@
 use super::Spinner;
-use crate::{IconSource, ambient, motion, theme, tokens::*};
+use crate::{IconKey, ambient, motion, theme, tokens::*};
 
 /// One of a list's rows, to choose: its text cut to fit, with what can come
 /// before it (an icon, a short tag) and after it (a count, a spinner).
@@ -11,7 +11,7 @@ use crate::{IconSource, ambient, motion, theme, tokens::*};
 pub struct ListRow {
     text: String,
     selected: bool,
-    icon: Option<IconSource>,
+    icon: Option<IconKey>,
     tag: Option<(String, egui::Color32, f32)>,
     trailing: String,
     busy: bool,
@@ -61,7 +61,7 @@ impl ListRow {
         self
     }
     /// An icon before the text.
-    pub fn icon(mut self, icon: impl Into<IconSource>) -> Self {
+    pub fn icon(mut self, icon: impl Into<IconKey>) -> Self {
         self.icon = Some(icon.into());
         self
     }
@@ -155,7 +155,13 @@ impl egui::Widget for ListRow {
         let mut right = rect.right() - padding;
         if let Some(icon) = &self.icon {
             let pixels = (icon_side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-            if let Some(texture) = services.icons.lock().unwrap().texture(icon, pixels) {
+            if let Some(texture) =
+                services
+                    .icons
+                    .lock()
+                    .unwrap()
+                    .texture(ui.ctx(), icon, pixels)
+            {
                 painter.image(
                     texture,
                     egui::Rect::from_min_size(
@@ -289,7 +295,7 @@ impl ContextMenuExt for egui::Response {
 #[must_use = "a menu item does nothing until it's added to a Ui"]
 pub struct MenuItem {
     text: String,
-    icon: Option<IconSource>,
+    icon: Option<IconKey>,
     shortcut: String,
     danger: bool,
     checked: Option<bool>,
@@ -316,7 +322,7 @@ impl MenuItem {
         self
     }
     /// An icon before the text.
-    pub fn icon(mut self, icon: impl Into<IconSource>) -> Self {
+    pub fn icon(mut self, icon: impl Into<IconKey>) -> Self {
         self.icon = Some(icon.into());
         self
     }
@@ -422,7 +428,13 @@ impl egui::Widget for MenuItem {
         let mut left = rect.left() + padding;
         if let Some(source) = &self.icon {
             let pixels = (icon_side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-            if let Some(texture) = services.icons.lock().unwrap().texture(source, pixels) {
+            if let Some(texture) =
+                services
+                    .icons
+                    .lock()
+                    .unwrap()
+                    .texture(ui.ctx(), source, pixels)
+            {
                 painter.image(
                     texture,
                     egui::Rect::from_min_size(

@@ -2,7 +2,7 @@
 //! `WindowMenu` asks for it too (one button, or the bar, as `CompactMenu`
 //! says), and the tool buttons that open (or drag out) panels.
 use bedtime::file_explorer::FileExplorer;
-use bedtime::ui::{BuiltinIcon, Icon, IconSource, Tip, UiContext, UiFrame, egui};
+use bedtime::ui::{IconKey, Tip, UiContext, UiFrame, egui};
 use bedtime::workbench::{
     Action, ActionId, BedtimeWorldExt as _, InvocationContext, LayoutSurface, PanelFactory, Show,
     ShowPanel, StandardMenus, Titlebar, draw_menu_bar, draw_menu_button, native_menu_shown,
@@ -81,23 +81,26 @@ pub fn fit(world: &mut World) {
 }
 
 /// App-specific artwork alongside the standard panel icons.
-#[derive(Resource)]
-pub struct TitlebarIcons {
-    menu: Handle<Icon>,
-    pub(crate) celeste: Handle<Icon>,
-}
+pub mod icons {
+    use bedtime::ui::{IconKey, IconPack, IconRegistryAppExt, IconTier};
+    use bevy::prelude::*;
 
-impl FromWorld for TitlebarIcons {
-    fn from_world(world: &mut World) -> Self {
-        let icon = Icon::from_svg(include_bytes!("../src/bed/assets/bed.svg"))
-            .expect("bed.svg must be valid");
-        let celeste = Icon::from_svg(include_bytes!("../src/bed/assets/celeste.svg"))
-            .expect("celeste.svg must be valid");
-        let mut assets = world.resource_mut::<Assets<Icon>>();
-        Self {
-            menu: assets.add(icon),
-            celeste: assets.add(celeste),
-        }
+    pub const MENU: IconKey = IconKey::new("bed/menu");
+    pub const CELESTE: IconKey = IconKey::new("bed/celeste");
+
+    pub const PACK: &[(&str, &[u8])] = &[
+        (
+            "bed/menu",
+            include_bytes!("../src/bed/assets/bed.svg"),
+        ),
+        (
+            "bed/celeste",
+            include_bytes!("../src/bed/assets/celeste.svg"),
+        ),
+    ];
+
+    pub fn install(app: &mut App) {
+        app.register_icon_pack(IconTier::App, IconPack::embedded("bed", PACK));
     }
 }
 
@@ -116,9 +119,8 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
                 );
                 left.add_space(4.0);
                 left.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
-                let icon = world.resource::<TitlebarIcons>().menu.clone();
                 draw_menu_button(&mut context.frame(&mut left), world, root, |frame| {
-                    menu_button(frame, &icon)
+                    menu_button(frame, &icons::MENU)
                 })
             }
             MenuStyle::Bar => {
@@ -136,26 +138,25 @@ pub fn draw(ui: &mut egui::Ui, world: &mut World, context: &UiContext<'_>) {
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
-        tool::<bedtime::code::StructurePanel>(ui, world, context, BuiltinIcon::Structure);
-        tool::<bedtime::git::GitPanel>(ui, world, context, BuiltinIcon::GitBranch);
-        tool::<FileExplorer>(ui, world, context, BuiltinIcon::Folder);
+        tool::<bedtime::code::StructurePanel>(ui, world, context, bedtime::ui::icons::STRUCTURE);
+        tool::<bedtime::git::GitPanel>(ui, world, context, bedtime::ui::icons::GIT_BRANCH);
+        tool::<FileExplorer>(ui, world, context, bedtime::ui::icons::FOLDER);
         // Search is more than its panel: it's seeded with the selection.
         tool_for::<bedtime::search::SearchWorkspace>(
             ui,
             world,
             context,
-            BuiltinIcon::Search,
+            bedtime::ui::icons::SEARCH,
             PanelFactory::of::<bedtime::search::SearchPanel>(),
         );
-        tool::<bedtime::terminal::TerminalPanel>(ui, world, context, BuiltinIcon::Terminal);
-        let angel = world.resource::<TitlebarIcons>().celeste.clone();
-        tool::<crate::celeste::CelestePanel>(ui, world, context, angel);
+        tool::<bedtime::terminal::TerminalPanel>(ui, world, context, bedtime::ui::icons::TERMINAL);
+        tool::<crate::celeste::CelestePanel>(ui, world, context, icons::CELESTE);
     });
 }
 
 /// The button the menus open from: bEd's icon, named "Menu" for
 /// accessibility and scripts.
-fn menu_button(frame: &mut UiFrame, icon: &Handle<Icon>) -> egui::Response {
+fn menu_button(frame: &mut UiFrame, icon: &IconKey) -> egui::Response {
     let response = frame.icon_ink_button(icon, 16.0);
     let enabled = frame.ui.is_enabled();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, "Menu"));
@@ -182,7 +183,7 @@ fn tool<P: ShowPanel>(
     ui: &mut egui::Ui,
     world: &mut World,
     context: &UiContext<'_>,
-    icon: impl Into<IconSource>,
+    icon: impl Into<IconKey>,
 ) {
     tool_for::<Show<P>>(ui, world, context, icon, PanelFactory::of::<P>());
 }
@@ -193,7 +194,7 @@ fn tool_for<C: Action>(
     ui: &mut egui::Ui,
     world: &mut World,
     context: &UiContext<'_>,
-    icon: impl Into<IconSource>,
+    icon: impl Into<IconKey>,
     factory: PanelFactory,
 ) {
     let command = ActionId::of::<C>();
@@ -210,7 +211,7 @@ fn tool_for<C: Action>(
         None => C::LABEL.to_owned(),
     };
     let icon = icon.into();
-    let custom = matches!(icon, IconSource::Asset(_));
+    let custom = icon == icons::CELESTE;
     ui.add_enabled_ui(enabled, |ui| {
         let response = context
             .frame(ui)
@@ -233,4 +234,14 @@ fn tool_for<C: Action>(
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::icons;
+
+    #[test]
+    fn app_icon_pack_is_valid() {
+        bedtime::ui::icons::validate_pack(icons::PACK);
+    }
 }

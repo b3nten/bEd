@@ -60,7 +60,7 @@ pub use draw::{PanelUi, ViewUi};
 pub use egui;
 pub use embedded::{EmbeddedRenderPlugin, ViewportHostPlugin, ViewportOutput};
 pub use floating::Floating;
-pub use icons::{BuiltinIcon, Icon, IconSet, IconSource, UiIconStatus, UiIcons};
+pub use icons::{Icon, IconKey, IconPack, IconRegistry, IconRegistryAppExt, IconTier};
 pub use latency::{LowLatencyPlugin, low_latency};
 pub use links::{ExternalOpener, LinksWorldExt, open_with_system, request_open_externally};
 pub use motion::{MotionPolicy, ease};
@@ -182,7 +182,6 @@ pub fn paint_drop_overlay(
     UiCapture,
     MotionPolicy,
     UiDiagnostics,
-    UiIconStatus,
     UiBackground,
     Theme,
     Metrics
@@ -416,7 +415,7 @@ impl<'services> UiFrame<'services> {
     /// for a tooltip; it isn't a button.
     pub fn icon(
         &mut self,
-        icon: impl Into<IconSource>,
+        icon: impl Into<IconKey>,
         side: f32,
         tint: egui::Color32,
     ) -> egui::Response {
@@ -424,7 +423,12 @@ impl<'services> UiFrame<'services> {
             .ui
             .allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
         let pixels = (side * self.ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-        if let Some(texture) = self.icons.lock().unwrap().texture(&icon.into(), pixels) {
+        if let Some(texture) = self
+            .icons
+            .lock()
+            .unwrap()
+            .texture(self.ui.ctx(), &icon.into(), pixels)
+        {
             self.ui.painter().image(
                 texture,
                 rect,
@@ -435,7 +439,7 @@ impl<'services> UiFrame<'services> {
         response
     }
 
-    pub fn icon_at(&self, icon: impl Into<IconSource>, min: [f32; 2], side: f32) {
+    pub fn icon_at(&self, icon: impl Into<IconKey>, min: [f32; 2], side: f32) {
         let half = side * 0.5;
         self.paint_icon(
             icon,
@@ -448,13 +452,18 @@ impl<'services> UiFrame<'services> {
     /// Paint a tinted icon centred at `center`, `side` points square.
     pub fn paint_icon(
         &self,
-        icon: impl Into<IconSource>,
+        icon: impl Into<IconKey>,
         center: egui::Pos2,
         side: f32,
         tint: egui::Color32,
     ) {
         let pixels = (side * self.ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-        if let Some(texture) = self.icons.lock().unwrap().texture(&icon.into(), pixels) {
+        if let Some(texture) = self
+            .icons
+            .lock()
+            .unwrap()
+            .texture(self.ui.ctx(), &icon.into(), pixels)
+        {
             self.ui.painter().image(
                 texture,
                 egui::Rect::from_center_size(center, egui::Vec2::splat(side)),
@@ -486,19 +495,16 @@ impl<'services> UiFrame<'services> {
     }
 
     /// An icon button with a pop-up cap on hover (titlebar tools).
-    pub fn icon_ink_button(&mut self, icon: impl Into<IconSource>, side: f32) -> egui::Response {
+    pub fn icon_ink_button(&mut self, icon: impl Into<IconKey>, side: f32) -> egui::Response {
         let icon = icon.into();
         let size = egui::vec2(side, side);
         let padding = self.ui.spacing().button_padding;
         let (rect, response) = self
             .ui
             .allocate_exact_size(size + padding * 2.0, egui::Sense::click());
-        // Accessibility (and scripts) name a built-in icon's button by its key.
+        // Accessibility (and scripts) name an icon button by its key.
         let enabled = self.ui.is_enabled();
-        let name = match &icon {
-            IconSource::Builtin(icon) => icon.key(),
-            IconSource::Asset(_) => "",
-        };
+        let name = icon.as_str();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
         let t = self.animate_bool(
             response.id.with("icon-hover"),

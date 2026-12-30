@@ -39,6 +39,8 @@ impl Cancel for bedtime_workbench::Cancellation {
 }
 
 #[cfg(feature = "workbench")]
+pub mod icons;
+#[cfg(feature = "workbench")]
 pub mod workbench;
 #[cfg(feature = "workbench")]
 pub use workbench::{

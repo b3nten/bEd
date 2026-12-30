@@ -447,19 +447,19 @@ is "Fit").
 
 ```rust,ignore
 Floating::new(id, rect, egui::Align2::CENTER_BOTTOM).show(&mut frame, |f| {
-    if f.floating_button(BuiltinIcon::Fit, "Fit").clicked() { /* ... */ }
+    if f.floating_button(bedtime_ui::icons::FIT, "Fit").clicked() { /* ... */ }
     f.floating_label("100%");
 });
 ```
 
 ## Icons and viewports
 
-Icons remain Bevy `Icon` and partial `IconSet` assets. A surface's `UiIcons` handle
-selects a pack; missing slots inherit bundled artwork. Pending/failed replacement
-packs preserve current artwork and report status through `UiIconStatus`.
-Rasterization is cached by artwork revision and physical size; egui texture
-handles own retirement. `BuiltinIcon`, explicit handles and `IconSource` remain
-available. Theme changes affect tint, not SVG rasterization.
+Icons are identified by string-backed `IconKey`s (the bundled constants live in
+`bedtime_ui::icons`) and resolved through a global `IconRegistry` with
+`Library` < `App` < `User` priority tiers. Embedded `IconPack`s and user-supplied
+directory packs are parsed lazily on first use; rasterization is cached by
+physical size and egui texture handles own retirement. Theme changes affect
+tint, not SVG rasterization.
 
 `UiViewport` stores a standard Bevy image target and implements the drawing
 `UiComponent` trait. Attach it to an entity and draw it into an ordinary egui
@@ -794,7 +794,7 @@ world.entity_mut(window).insert((
 
 fn draw_titlebar(ui: &mut egui::Ui, _: &mut World, context: &bedtime_ui::UiContext<'_>) {
     ui.add(Text::new("My application"));
-    let add = Button::icon_only(bedtime_ui::BuiltinIcon::Plus, "New").ghost();
+    let add = Button::icon_only(bedtime_ui::icons::PLUS, "New").ghost();
     if ui.add(add).tip("New").clicked() {
         // Submit the application's operation.
     }

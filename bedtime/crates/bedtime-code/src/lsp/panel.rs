@@ -6,10 +6,10 @@ use super::{
     restart, server_states,
 };
 use bedtime_ui::ContextMenuExt as _;
-use bedtime_ui::{BuiltinIcon, UiContext, UiFrame, ViewUi, draw, egui, theme};
 use bedtime_ui::{
     Button, MenuItem, Row, Section, Space, Table, Text, TextArea, TextField, Tip, Toggle, Tone,
 };
+use bedtime_ui::{UiContext, UiFrame, ViewUi, draw, egui, theme};
 use bedtime_workbench::BedtimeWorldExt as _;
 use bedtime_workbench::PanelsAppExt as _;
 use bedtime_workbench::{
@@ -410,9 +410,9 @@ fn server_card(
             // and is cut short to fit it.
             inner.scope(header, |row| {
                 let chevron = if expanded {
-                    BuiltinIcon::ChevronDown
+                    bedtime_ui::icons::CHEVRON_DOWN
                 } else {
-                    BuiltinIcon::ChevronRight
+                    bedtime_ui::icons::CHEVRON_RIGHT
                 };
                 let toggle = row
                     .ui
@@ -424,7 +424,7 @@ fn server_card(
                 if let Some((server, ..)) = running {
                     let restart = row
                         .ui
-                        .add(Button::icon_only(BuiltinIcon::RotateCcw, "Restart").ghost())
+                        .add(Button::icon_only(bedtime_ui::icons::ROTATE_CCW, "Restart").ghost())
                         .tip("Restart");
                     if restart.clicked() {
                         asked.push(Asked::Restart(*server));

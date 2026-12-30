@@ -11,7 +11,7 @@
 //! rendering, a frame blocks in `prepare_windows` until the window has a
 //! drawable free (at vsync), which is most of an idle frame. That wait is
 //! shown on its own, so the rest is the work.
-use bedtime_ui::{BuiltinIcon, UiDiagnostics};
+use bedtime_ui::{UiDiagnostics, icons};
 use bedtime_workbench::{
     settings::{SettingsAppExt, settings},
     status::{GlobalStatus, Tone},
@@ -266,7 +266,7 @@ pub fn status_item(world: &World, status: &mut GlobalStatus) {
         };
         rows.push(("Updating", mode.into()));
     }
-    let item = status.item(BuiltinIcon::Waveform);
+    let item = status.item(icons::WAVEFORM);
     item.text(format!("{} fps", summary.fps));
     item.heading("Performance");
     for (name, value) in rows {

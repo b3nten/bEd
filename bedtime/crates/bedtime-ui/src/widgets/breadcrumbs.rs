@@ -1,4 +1,4 @@
-use crate::{IconSource, ambient, motion, theme, tokens::*};
+use crate::{IconKey, ambient, motion, theme, tokens::*};
 
 /// Where something is: the names down to it, each one to click.
 ///
@@ -17,7 +17,7 @@ use crate::{IconSource, ambient, motion, theme, tokens::*};
 #[must_use = "breadcrumbs do nothing until they're shown"]
 pub struct Breadcrumbs {
     names: Vec<String>,
-    icons: Vec<(usize, IconSource, egui::Color32)>,
+    icons: Vec<(usize, IconKey, egui::Color32)>,
     plain: Vec<usize>,
 }
 
@@ -45,7 +45,7 @@ impl Breadcrumbs {
         self
     }
     /// An icon before the name at `index`, in `tint`.
-    pub fn icon(mut self, index: usize, icon: impl Into<IconSource>, tint: egui::Color32) -> Self {
+    pub fn icon(mut self, index: usize, icon: impl Into<IconKey>, tint: egui::Color32) -> Self {
         self.icons.push((index, icon.into(), tint));
         self
     }
@@ -146,7 +146,11 @@ impl Breadcrumbs {
             );
             if let Some((_, icon, tint)) = icon_of(index) {
                 let pixels = (side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-                let texture = services.icons.lock().unwrap().texture(icon, pixels);
+                let texture = services
+                    .icons
+                    .lock()
+                    .unwrap()
+                    .texture(ui.ctx(), icon, pixels);
                 if let Some(texture) = texture {
                     painter.image(
                         texture,

@@ -7,7 +7,7 @@ use crate::{Appearance, DisplayMode, Lighting, ModelScene, ModelView, PreparedMo
 use bedtime_document::DocumentModel;
 use bedtime_filesystem::{ByteModel, FileModel};
 use bedtime_ui::ContextMenuExt as _;
-use bedtime_ui::{BuiltinIcon, Floating, UiContext, egui};
+use bedtime_ui::{Floating, UiContext, egui, icons};
 use bedtime_ui::{Button, MenuItem, Separator, Space, Spinner, Submenu, Text, Tip};
 #[cfg(feature = "persistence")]
 use bedtime_workbench::persistence::ReflectPersist;
@@ -253,15 +253,15 @@ impl Panel for ModelPanel {
         let mut view = scene.view;
         let ao = scene.ao_supported();
         Floating::new(id.with("bar"), rect, egui::Align2::RIGHT_TOP).show(&mut frame, |f| {
-            if f.floating_button(BuiltinIcon::Fit, "Frame All (Double-Click)")
+            if f.floating_button(icons::FIT, "Frame All (Double-Click)")
                 .clicked()
             {
                 view.camera = None;
             }
             // Hovering shows what's in the model; there's nothing to click.
-            f.ui.add(Button::icon_only(BuiltinIcon::Info, "Info").ghost())
+            f.ui.add(Button::icon_only(icons::INFO, "Info").ghost())
                 .tip_ui(|ui| info_menu(ui, &scene));
-            let appearance = f.floating_button(BuiltinIcon::Sliders, "Appearance");
+            let appearance = f.floating_button(icons::SLIDERS, "Appearance");
             egui::Popup::menu(&appearance)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| appearance_menu(ui, &mut view.appearance, ao));

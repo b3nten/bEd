@@ -14,7 +14,7 @@ use bedtime::{
     AppPlugins,
     automation::AutomationPlugin,
     persistence::ReflectPersist,
-    ui::{BuiltinIcon, UiContext, layouts::Panel, prelude::*},
+    ui::{UiContext, icons, layouts::Panel, prelude::*},
     workbench::{
         OnWorkspaceOpen, PanelsAppExt, ShowPanel,
         settings::{SettingsAppExt, settings},
@@ -106,6 +106,6 @@ fn total(world: &World, status: &mut GlobalStatus) {
         return;
     };
     let total: i32 = counters.iter(world).map(|counter| counter.count).sum();
-    let item = status.item(BuiltinIcon::Info);
+    let item = status.item(icons::INFO);
     item.text(format!("Total {total}"));
 }

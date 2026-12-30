@@ -1,6 +1,6 @@
 use super::{Knobs, LANGUAGES, stateful};
 use crate::{
-    BuiltinIcon, CodeView, Floating, UiContext,
+    CodeView, Floating, UiContext, icons,
     hex::HexViewer,
     picker::{self, Picker, PickerEvent, PickerRows, PickerState},
     prelude::*,
@@ -100,7 +100,7 @@ fn code(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
     view.wrap = knobs.toggle("Wrap long lines", true);
     Row::new().wrap().show(ui, |ui| {
         if ui
-            .add(Button::new("Find sample").icon(BuiltinIcon::Search))
+            .add(Button::new("Find sample").icon(icons::SEARCH))
             .clicked()
         {
             view.find(Some("sample"));
@@ -119,7 +119,7 @@ fn hex(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
     let mut view = state.lock().unwrap();
     Row::new().wrap().show(ui, |ui| {
         if ui
-            .add(Button::new("Find bytes").icon(BuiltinIcon::Search))
+            .add(Button::new("Find bytes").icon(icons::SEARCH))
             .clicked()
         {
             view.find();
@@ -310,13 +310,13 @@ fn floating(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
             Floating::new(id, visible, anchor)
                 .shown(pinned)
                 .show(&mut context.frame(ui), |f| {
-                    if f.floating_button(BuiltinIcon::ChevronLeft, "Previous swatch")
+                    if f.floating_button(icons::CHEVRON_LEFT, "Previous swatch")
                         .clicked()
                     {
                         *index = (*index + tones.len() - 1) % tones.len();
                     }
                     f.floating_label(format!("{} / {}", *index + 1, tones.len()));
-                    if f.floating_button(BuiltinIcon::ChevronRight, "Next swatch")
+                    if f.floating_button(icons::CHEVRON_RIGHT, "Next swatch")
                         .clicked()
                     {
                         *index = (*index + 1) % tones.len();
@@ -340,18 +340,18 @@ fn tree_rows(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
             Card::new().fill_width().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (name, depth, icon) in [
-                    ("src", 0, BuiltinIcon::Folder),
-                    ("main.rs", 1, BuiltinIcon::Rust),
-                    ("palette.rs", 1, BuiltinIcon::Rust),
-                    ("Cargo.toml", 0, BuiltinIcon::Config),
-                    ("notes.json", 0, BuiltinIcon::Json),
-                    ("README.md", 0, BuiltinIcon::Markdown),
-                    ("sample.png", 0, BuiltinIcon::Image),
+                    ("src", 0, icons::FOLDER),
+                    ("main.rs", 1, icons::CODE),
+                    ("palette.rs", 1, icons::CODE),
+                    ("Cargo.toml", 0, icons::SETTINGS),
+                    ("notes.json", 0, icons::CODE),
+                    ("README.md", 0, icons::TEXT),
+                    ("sample.png", 0, icons::VIEWER_IMAGE),
                 ] {
                     if depth > 0 && !*open {
                         continue;
                     }
-                    let folder = icon == BuiltinIcon::Folder;
+                    let folder = icon == icons::FOLDER;
                     let size = egui::vec2(ui.available_width(), tree::row_height(context));
                     let (_, rect) = ui.allocate_space(size);
                     let id = ui.make_persistent_id(("file", name));
@@ -375,7 +375,7 @@ fn tree_rows(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
                         label: Some(name),
                         depth,
                         icon: icons.then_some(if folder && *open {
-                            BuiltinIcon::FolderOpen
+                            icons::FOLDER_OPEN
                         } else {
                             icon
                         }),
@@ -435,7 +435,7 @@ fn languages(ui: &mut Ui, context: &UiContext<'_>, knobs: &mut Knobs) {
     );
     let button = ui.add(
         Button::new("Choose language")
-            .icon(BuiltinIcon::Search)
+            .icon(icons::SEARCH)
             .primary(),
     );
     if button.clicked() {

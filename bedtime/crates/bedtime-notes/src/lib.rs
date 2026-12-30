@@ -14,11 +14,13 @@
 //! makes them changes to the document, right after drawing.
 use bedtime_ui::ContextMenuExt as _;
 use bedtime_ui::Tip;
-use bedtime_ui::{
-    BuiltinIcon, Control, Radius, TextRole, UiContext, ViewUi, draw, egui, fonts, theme,
-};
+use bedtime_ui::icons::{CHEVRON_LEFT, PANEL_LEFT, PIN, PLUS, SEARCH, SETTINGS, TRASH};
 use bedtime_ui::{
     Button, MenuButton, MenuItem, Row, Separator, Space, Spinner, Text, TextArea, TextField,
+};
+use bedtime_ui::{
+    Control, IconPack, IconRegistryAppExt, IconTier, Radius, TextRole, UiContext, ViewUi, draw,
+    egui, fonts, theme,
 };
 use bedtime_workbench::PanelsAppExt as _;
 use bedtime_workbench::{
@@ -32,6 +34,8 @@ use std::{
     ops::Range,
     time::{Duration, Instant},
 };
+
+pub mod icons;
 
 impl bedtime_workbench::ShowPanel for NotesPanel {
     const SHOW: &'static str = "notes.show";
@@ -49,9 +53,13 @@ pub struct NotesPlugin;
 
 impl Plugin for NotesPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<NotesPanel>()
-            .add_panel::<NotesPanel>()
-            .add_systems(Update, attach_documents);
+        app.register_icon_pack(
+            IconTier::Library,
+            IconPack::embedded("bedtime-notes", icons::PACK),
+        )
+        .register_type::<NotesPanel>()
+        .add_panel::<NotesPanel>()
+        .add_systems(Update, attach_documents);
     }
 }
 
@@ -113,10 +121,21 @@ pub struct Notes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteChange {
     /// Put `note` at `at` in the list (or last, if that's past the end).
-    Insert { at: usize, note: Note },
-    Remove { id: u64 },
-    SetTitle { id: u64, title: String },
-    SetPinned { id: u64, pinned: bool },
+    Insert {
+        at: usize,
+        note: Note,
+    },
+    Remove {
+        id: u64,
+    },
+    SetTitle {
+        id: u64,
+        title: String,
+    },
+    SetPinned {
+        id: u64,
+        pinned: bool,
+    },
     /// Replace `range` (in bytes) of a note's text with `text`.
     EditText {
         id: u64,
@@ -773,7 +792,7 @@ fn note_list(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
                 let new = ui
-                    .add(Button::icon_only(BuiltinIcon::Plus, "New Note").ghost())
+                    .add(Button::icon_only(PLUS, "New Note").ghost())
                     .tip("New Note");
                 if new.clicked() {
                     intents.push(Intent::New);
@@ -782,7 +801,7 @@ fn note_list(
                     TextField::new(&mut view.filter)
                         .hint("Filter notes…")
                         .label("Filter")
-                        .icon(BuiltinIcon::Search)
+                        .icon(SEARCH)
                         .clearable()
                         .fill_width(),
                 );
@@ -794,7 +813,7 @@ fn note_list(
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let new = ui
-                    .add(Button::icon_only(BuiltinIcon::Plus, "New Note").ghost())
+                    .add(Button::icon_only(PLUS, "New Note").ghost())
                     .tip("New Note");
                 if new.clicked() {
                     intents.push(Intent::New);
@@ -819,7 +838,7 @@ fn note_list(
                     TextField::new(&mut view.filter)
                         .hint("Filter notes…")
                         .label("Filter")
-                        .icon(BuiltinIcon::Search)
+                        .icon(SEARCH)
                         .clearable()
                         .fill_width(),
                 );
@@ -885,10 +904,7 @@ fn note_list(
                         }
                         response.context_menu_styled(|ui| {
                             let pin_label = if note.pinned { "Unpin" } else { "Pin" };
-                            if ui
-                                .add(MenuItem::new(pin_label).icon(BuiltinIcon::Pin))
-                                .clicked()
-                            {
+                            if ui.add(MenuItem::new(pin_label).icon(PIN)).clicked() {
                                 intents.push(Intent::SetPinned(id, !note.pinned));
                                 ui.close();
                             }
@@ -903,7 +919,7 @@ fn note_list(
                             }
                             ui.add(Separator::new().space(Space::Xs));
                             if ui
-                                .add(MenuItem::new("Delete…").icon(BuiltinIcon::Trash).danger())
+                                .add(MenuItem::new("Delete…").icon(TRASH).danger())
                                 .clicked()
                             {
                                 view.confirm_delete = Some((id, DeleteSource::List));
@@ -969,7 +985,7 @@ fn list_toggle(ui: &mut egui::Ui, hidden: bool, intents: &mut Vec<Intent>) {
         "Hide Note List"
     };
     let button = ui
-        .add(Button::icon_only(BuiltinIcon::PanelLeft, label).ghost())
+        .add(Button::icon_only(PANEL_LEFT, label).ghost())
         .tip(label);
     if button.clicked() {
         intents.push(Intent::HideList(!hidden));
@@ -1037,7 +1053,7 @@ fn editor(
         match mode {
             EditorMode::Narrow => {
                 let back = ui
-                    .add(Button::icon_only(BuiltinIcon::ChevronLeft, "Show Note List").ghost())
+                    .add(Button::icon_only(CHEVRON_LEFT, "Show Note List").ghost())
                     .tip("Show Note List");
                 if back.clicked() {
                     view.narrow_list = true;
@@ -1052,13 +1068,10 @@ fn editor(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = Space::Xs.px(ui);
-            MenuButton::new(Button::icon_only(BuiltinIcon::Settings, "Note Actions").ghost())
+            MenuButton::new(Button::icon_only(SETTINGS, "Note Actions").ghost())
                 .show(ui, |ui| {
                     let pin_label = if note.pinned { "Unpin" } else { "Pin" };
-                    if ui
-                        .add(MenuItem::new(pin_label).icon(BuiltinIcon::Pin))
-                        .clicked()
-                    {
+                    if ui.add(MenuItem::new(pin_label).icon(PIN)).clicked() {
                         intents.push(Intent::SetPinned(note.id, !note.pinned));
                         ui.close();
                     }
@@ -1068,7 +1081,7 @@ fn editor(
                     }
                     ui.add(Separator::new().space(Space::Xs));
                     if ui
-                        .add(MenuItem::new("Delete…").icon(BuiltinIcon::Trash).danger())
+                        .add(MenuItem::new("Delete…").icon(TRASH).danger())
                         .clicked()
                     {
                         view.confirm_delete = Some((note.id, DeleteSource::Editor));
@@ -1079,7 +1092,7 @@ fn editor(
 
             if show_new_in_editor {
                 let new = ui
-                    .add(Button::icon_only(BuiltinIcon::Plus, "New Note").ghost())
+                    .add(Button::icon_only(PLUS, "New Note").ghost())
                     .tip("New Note");
                 if new.clicked() {
                     intents.push(Intent::New);
@@ -1088,11 +1101,7 @@ fn editor(
 
             if !narrow && note.pinned {
                 let pin = ui
-                    .add(
-                        Button::icon_only(BuiltinIcon::Pin, "Unpin Note")
-                            .ghost()
-                            .selected(true),
-                    )
+                    .add(Button::icon_only(PIN, "Unpin Note").ghost().selected(true))
                     .tip("Pinned — click to unpin");
                 if pin.clicked() {
                     intents.push(Intent::SetPinned(note.id, false));
@@ -1238,7 +1247,7 @@ fn empty_state(
     );
     context
         .frame(&mut child)
-        .icon(BuiltinIcon::Notebook, icon_side, theme::color(p.muted));
+        .icon(icons::NOTEBOOK, icon_side, theme::color(p.muted));
     child.add_space(Space::Sm.px(&child));
     child.add(Text::title("No notes yet"));
     child.add_space(Space::Xs.px(&child));
@@ -1249,7 +1258,7 @@ fn empty_state(
     );
     child.add_space(Space::Md.px(&child));
     if child
-        .add(Button::new("New Note").primary().icon(BuiltinIcon::Plus))
+        .add(Button::new("New Note").primary().icon(PLUS))
         .clicked()
     {
         intents.push(Intent::New);
@@ -1357,7 +1366,7 @@ fn note_row(
         let pin_tint = theme::color(if selected { p.accent } else { p.muted });
         context
             .frame(ui)
-            .paint_icon(BuiltinIcon::Pin, pin_center, pin_side, pin_tint);
+            .paint_icon(PIN, pin_center, pin_side, pin_tint);
     }
 
     if let Some(snippet) = preview {
@@ -1379,7 +1388,11 @@ fn note_row(
         let preview_galley = painter.layout_job(preview_job);
         let preview_y =
             rect.top() + pad_y + title_h + row_gap + (preview_h - preview_galley.size().y) * 0.5;
-        painter.galley(egui::pos2(text_left, preview_y), preview_galley, preview_ink);
+        painter.galley(
+            egui::pos2(text_left, preview_y),
+            preview_galley,
+            preview_ink,
+        );
     }
 
     response

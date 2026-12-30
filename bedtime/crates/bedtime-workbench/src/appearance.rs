@@ -17,7 +17,7 @@ use crate::*;
 use bedtime_persistence::StoreId;
 use bedtime_ui::Tip;
 use bedtime_ui::{
-    BuiltinIcon, Button, Metrics, MotionPolicy, Row, Select, Space, Text, UiContext, egui,
+    Button, Metrics, MotionPolicy, Row, Select, Space, Text, UiContext, egui, icons,
     fonts::DEFAULT_FAMILY,
     theme::{FONT_SIZES, ThemeFolder},
 };
@@ -310,13 +310,13 @@ fn theme_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer: S
             reset = set_here && marks.reset(ui);
             if editor {
                 let button = ui
-                    .add(Button::icon_only(BuiltinIcon::Sliders, "Edit theme").ghost())
+                    .add(Button::icon_only(icons::SLIDERS, "Edit theme").ghost())
                     .tip("Edit this theme's colors, or make your own from it");
                 edit = button.clicked();
             }
             if folder.is_some() {
                 let button = ui
-                    .add(Button::icon_only(BuiltinIcon::FolderOpen, "Open themes folder").ghost())
+                    .add(Button::icon_only(icons::FOLDER_OPEN, "Open themes folder").ghost())
                     .tip("Open the themes folder to edit or add themes");
                 open_folder = button.clicked();
             }
@@ -327,7 +327,7 @@ fn theme_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>, layer: S
                 let warning = bedtime_ui::theme::color(context.theme.palette.warning);
                 let mut frame = context.frame(ui);
                 let side = bedtime_ui::theme::control_icon(context.metrics);
-                let icon = frame.icon(BuiltinIcon::CircleAlert, side, warning);
+                let icon = frame.icon(icons::CIRCLE_ALERT, side, warning);
                 let label = format!("{} theme file(s) have errors", broken.len());
                 icon.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label)
@@ -526,7 +526,7 @@ fn fallback_fonts_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>,
                         if ui
                             .add_enabled(
                                 i > 0,
-                                Button::icon_only(BuiltinIcon::ChevronUp, "Move up").ghost(),
+                                Button::icon_only(icons::CHEVRON_UP, "Move up").ghost(),
                             )
                             .clicked()
                         {
@@ -535,7 +535,7 @@ fn fallback_fonts_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>,
                         if ui
                             .add_enabled(
                                 i + 1 < count,
-                                Button::icon_only(BuiltinIcon::ChevronDown, "Move down").ghost(),
+                                Button::icon_only(icons::CHEVRON_DOWN, "Move down").ghost(),
                             )
                             .clicked()
                         {
@@ -543,7 +543,7 @@ fn fallback_fonts_row(ui: &mut egui::Ui, world: &World, context: &UiContext<'_>,
                         }
                     }
                     if ui
-                        .add(Button::icon_only(BuiltinIcon::Close, "Remove").ghost())
+                        .add(Button::icon_only(icons::CLOSE, "Remove").ghost())
                         .clicked()
                     {
                         remove = Some(i);

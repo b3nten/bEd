@@ -12,7 +12,7 @@ use crate::{
     native::{self, Shot, Shots},
     with_scheme,
 };
-use bedtime_ui::{BuiltinIcon, UiContext, UiWaker, egui};
+use bedtime_ui::{UiContext, UiWaker, egui, icons};
 use bedtime_ui::{Button, Row, Spinner, TextField};
 use bedtime_workbench::BedtimeWorldExt as _;
 use bedtime_workbench::PanelsAppExt as _;
@@ -494,9 +494,9 @@ fn address_bar(ui: &mut egui::Ui, bar: &mut WebBar, loading: bool) -> Option<Go>
         .show(ui, |ui| {
             Row::new().show(ui, |ui| {
                 for (icon, name, action) in [
-                    (BuiltinIcon::ChevronLeft, "Back", Go::Back),
-                    (BuiltinIcon::ChevronRight, "Forward", Go::Forward),
-                    (BuiltinIcon::RefreshCw, "Reload", Go::Reload),
+                    (icons::CHEVRON_LEFT, "Back", Go::Back),
+                    (icons::CHEVRON_RIGHT, "Forward", Go::Forward),
+                    (icons::REFRESH_CW, "Reload", Go::Reload),
                 ] {
                     let button = Button::icon_only(icon, name).ghost();
                     if ui.add(button).on_hover_text(name).clicked() {

@@ -1,7 +1,6 @@
 //! The editor in the status bar (`add_panel_status::<EditorPanel>`): the
 //! text's language.
 use super::EditorPanel;
-use bedtime_ui::BuiltinIcon;
 use bedtime_workbench::status::PanelStatus;
 use bevy::prelude::*;
 
@@ -10,7 +9,7 @@ pub fn item(world: &World, panel: Entity, status: &mut PanelStatus) {
     let Some(editor) = world.get::<EditorPanel>(panel) else {
         return;
     };
-    let item = status.item(BuiltinIcon::Code);
+    let item = status.item(bedtime_ui::icons::CODE);
     item.text(language_label(editor.view.language));
 }
 

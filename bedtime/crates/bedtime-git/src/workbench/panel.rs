@@ -1,11 +1,13 @@
 use bedtime_ui::ContextMenuExt as _;
 mod tree;
 use super::*;
+use crate::icons::{FETCH, PULL, PUSH};
 use crate::{ConflictChoice, RepositoryOperation};
 use bedtime_ui::Tip;
+use bedtime_ui::icons::{CHEVRON_DOWN, REFRESH_CW, SETTINGS};
 use bedtime_ui::{
-    BuiltinIcon, Button, ListRow, MenuButton, MenuItem, Section, Separator, Space, Text, TextArea,
-    TextField, Tone, UiContext, egui,
+    Button, ListRow, MenuButton, MenuItem, Section, Separator, Space, Text, TextArea, TextField,
+    Tone, UiContext, egui,
 };
 use bedtime_workbench::BedtimeWorldExt as _;
 #[cfg(feature = "persistence")]
@@ -347,7 +349,7 @@ fn git_panel(
     bedtime_ui::Row::new()
         .gap(Space::Xs)
         .show(&mut composer, |ui| {
-            let mode = Button::icon_only(BuiltinIcon::ChevronDown, "Commit action");
+            let mode = Button::icon_only(CHEVRON_DOWN, "Commit action");
             let width =
                 (ui.available_width() - mode.width_in(ui) - ui.spacing().item_spacing.x).max(1.0);
             let label = match session.commit_mode {
@@ -423,7 +425,7 @@ fn draw_header(
     bedtime_ui::Row::new().gap(Space::Xs).show(ui, |ui| {
         let tool = |icon, name: &str| Button::icon_only(icon, name).ghost();
         let gap = ui.spacing().item_spacing.x;
-        let tool_width = tool(BuiltinIcon::Settings, "").width_in(ui);
+        let tool_width = tool(SETTINGS, "").width_in(ui);
         let branch_width = (ui.available_width() - (tool_width + gap) * 5.0).max(24.0);
         ui.add_enabled_ui(enabled, |ui| {
             let button = Button::new(branch).width(branch_width).dropdown();
@@ -469,7 +471,7 @@ fn draw_header(
                 })
                 .on_hover_text(format!("{branch}\nSwitch or create a branch"));
         });
-        let settings = MenuButton::new(tool(BuiltinIcon::Settings, "Git panel settings"))
+        let settings = MenuButton::new(tool(SETTINGS, "Git panel settings"))
             .keep_open()
             .min_width(190.0)
             .show(ui, |ui| {
@@ -517,29 +519,19 @@ fn draw_header(
         (&settings).tip("Git panel settings");
         for (icon, name, tip, operation) in [
             (
-                BuiltinIcon::CloudDownload,
+                FETCH,
                 "Fetch",
                 "Fetch changes from the remote",
                 Some(Operation::Fetch),
             ),
+            (PULL, "Pull", "Pull remote changes", Some(Operation::Pull)),
             (
-                BuiltinIcon::ArrowDownToLine,
-                "Pull",
-                "Pull remote changes",
-                Some(Operation::Pull),
-            ),
-            (
-                BuiltinIcon::ArrowUpFromLine,
+                PUSH,
                 "Push",
                 "Push or publish this branch",
                 Some(Operation::Push),
             ),
-            (
-                BuiltinIcon::RefreshCw,
-                "Refresh",
-                "Refresh repository status",
-                None,
-            ),
+            (REFRESH_CW, "Refresh", "Refresh repository status", None),
         ] {
             let response = ui
                 .add_enabled(operation.is_none() || enabled, tool(icon, name))

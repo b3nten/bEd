@@ -459,7 +459,7 @@ struct Tab {
     title: String,
     dirty: bool,
     style: PanelTabStyle,
-    icon: Option<crate::IconSource>,
+    icon: Option<crate::IconKey>,
 }
 
 impl Tab {
@@ -482,7 +482,7 @@ impl Tab {
                 } else {
                     PanelTabStyle::default()
                 }),
-            icon: world.get::<crate::IconSource>(entity).cloned(),
+            icon: world.get::<crate::IconKey>(entity).cloned(),
         }
     }
 

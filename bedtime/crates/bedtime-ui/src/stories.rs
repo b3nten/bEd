@@ -1,7 +1,7 @@
 //! Stories: each component shown on its own, with the knobs that change it.
 //! A playground (`src/bedui`) lists them; a story is a function, so it's
 //! also a usage example that has to compile.
-use crate::{BuiltinIcon, Theme, prelude::*, theme};
+use crate::{Theme, icons, prelude::*, theme};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -229,7 +229,7 @@ fn text_field(ui: &mut egui::Ui, knobs: &mut Knobs) {
                     .hint(&hint)
                     .invalid(invalid);
                 if icon {
-                    field = field.icon(BuiltinIcon::Search);
+                    field = field.icon(icons::SEARCH);
                 }
                 if clearable {
                     field = field.clearable();
@@ -654,7 +654,7 @@ fn lists(ui: &mut egui::Ui, knobs: &mut Knobs) {
                                 }
                             });
                             MenuButton::new(
-                                Button::icon_only(BuiltinIcon::Settings, "Options").ghost(),
+                                Button::icon_only(icons::SETTINGS, "Options").ghost(),
                             )
                             .keep_open()
                             .show(ui, |ui| {
@@ -680,10 +680,10 @@ fn lists(ui: &mut egui::Ui, knobs: &mut Knobs) {
                     ui.scope(|ui| {
                         ui.set_max_width(320.0);
                         ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.add(ListRow::new("src").icon(BuiltinIcon::Folder).trailing("12"));
+                        ui.add(ListRow::new("src").icon(icons::FOLDER).trailing("12"));
                         ui.add(
                             ListRow::new("Cargo.toml")
-                                .icon(BuiltinIcon::Config)
+                                .icon(icons::SETTINGS)
                                 .selected(true),
                         );
                         ui.add(ListRow::new("A hidden set").strikethrough(true));
@@ -696,13 +696,13 @@ fn lists(ui: &mut egui::Ui, knobs: &mut Knobs) {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let _ = ui.add(
                             MenuItem::new("New File")
-                                .icon(BuiltinIcon::NewFile)
+                                .icon(icons::NEW_FILE)
                                 .shortcut("⌘N"),
                         );
                         let _ =
-                            ui.add(MenuItem::new("Save").icon(BuiltinIcon::Save).shortcut("⌘S"));
+                            ui.add(MenuItem::new("Save").icon(icons::SAVE).shortcut("⌘S"));
                         ui.add(Separator::new().space(Space::Xs));
-                        let _ = ui.add(MenuItem::new("Delete…").icon(BuiltinIcon::Trash).danger());
+                        let _ = ui.add(MenuItem::new("Delete…").icon(icons::TRASH).danger());
                     });
                 });
                 section(ui, "Checked items (a tick when on)", |ui| {
@@ -746,8 +746,8 @@ fn breadcrumbs(ui: &mut egui::Ui, _knobs: &mut Knobs) {
                 section(ui, "With icons, and a menu on each (show_with)", |ui| {
                     let tint = theme::color(Theme::of(ui).palette.accent);
                     let _ = Breadcrumbs::new(["cats.rs", "impl Cat", "meow"])
-                        .icon(1, BuiltinIcon::Box, tint)
-                        .icon(2, BuiltinIcon::SymbolFunction, tint)
+                        .icon(1, icons::BOX, tint)
+                        .icon(2, icons::CODE, tint)
                         .show_with(ui, |_, index, crumb| {
                             egui::Popup::menu(crumb)
                                 .style(theme::menu_style)
@@ -846,7 +846,7 @@ fn button(ui: &mut egui::Ui, knobs: &mut Knobs) {
         section(ui, "With the controls", |ui| {
             let mut button = Button::new(label).variant(variant);
             if icon {
-                button = button.icon(BuiltinIcon::Plus);
+                button = button.icon(icons::PLUS);
             }
             if fill {
                 button = button.fill_width();
@@ -873,14 +873,14 @@ fn button(ui: &mut egui::Ui, knobs: &mut Knobs) {
         });
         section(ui, "With icons", |ui| {
             Row::new().gap(Space::Sm).show(ui, |ui| {
-                ui.add(Button::new("New file").icon(BuiltinIcon::Plus).primary());
-                ui.add(Button::new("Open folder").icon(BuiltinIcon::FolderOpen));
-                ui.add(Button::new("Refresh").icon(BuiltinIcon::RefreshCw).ghost());
-                ui.add(Button::new("Delete").icon(BuiltinIcon::Trash).danger());
+                ui.add(Button::new("New file").icon(icons::PLUS).primary());
+                ui.add(Button::new("Open folder").icon(icons::FOLDER_OPEN));
+                ui.add(Button::new("Refresh").icon(icons::REFRESH_CW).ghost());
+                ui.add(Button::new("Delete").icon(icons::TRASH).danger());
             });
             Row::new().gap(Space::Xs).show(ui, |ui| {
-                ui.add(Button::icon_only(BuiltinIcon::Settings, "Settings"));
-                ui.add(Button::icon_only(BuiltinIcon::Close, "Close").ghost());
+                ui.add(Button::icon_only(icons::SETTINGS, "Settings"));
+                ui.add(Button::icon_only(icons::CLOSE, "Close").ghost());
             });
         });
     });

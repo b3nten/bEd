@@ -24,12 +24,13 @@ use crate::{
 use bedtime_code::{EditorPanel, draw_editor, editor::editor_id};
 use bedtime_document::{BufferEdit, TextBuffer};
 use bedtime_ui::{
-    BuiltinIcon, Button, Checkbox, CodeView, ContextMenuExt as _, Floating, ListRow, MenuItem,
+    Button, Checkbox, CodeView, ContextMenuExt as _, Floating, ListRow, MenuItem,
     Row, Segmented, Select, Separator, Space, Spinner, Table, Text, TextArea, TextField, Tip,
     Tone, UiContext,
     data::{DataTree, Value},
     egui,
     hex::HexViewer,
+    icons,
     image::{Decoded, ImageView},
     theme,
 };
@@ -1348,7 +1349,7 @@ fn draw_visual_request(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add(Button::icon_only(BuiltinIcon::Plus, "Add Request").ghost())
+                        .add(Button::icon_only(icons::PLUS, "Add Request").ghost())
                         .tip("Add another request to this .http file")
                         .clicked()
                     {
@@ -1357,7 +1358,7 @@ fn draw_visual_request(
                     if file.requests.len() > 1 || show_rail {
                         if ui
                             .add(
-                                Button::icon_only(BuiltinIcon::PanelLeft, "Toggle Requests")
+                                Button::icon_only(icons::PANEL_LEFT, "Toggle Requests")
                                     .ghost()
                                     .selected(show_rail),
                             )
@@ -1369,7 +1370,7 @@ fn draw_visual_request(
                     }
                     if req.is_some_and(|r| !r.url.trim().is_empty())
                         && ui
-                            .add(Button::icon_only(BuiltinIcon::Terminal, "Copy as cURL").ghost())
+                            .add(Button::icon_only(icons::TERMINAL, "Copy as cURL").ghost())
                             .tip("Copy as cURL")
                             .clicked()
                     {
@@ -1439,7 +1440,7 @@ fn draw_request_rail(
                 ui.add(Text::new("Requests").strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add(Button::icon_only(BuiltinIcon::Plus, "New Request").ghost())
+                        .add(Button::icon_only(icons::PLUS, "New Request").ghost())
                         .tip("Add request")
                         .clicked()
                     {
@@ -1653,7 +1654,7 @@ fn draw_params_tab(
                             Row::new().show(ui, |ui| {
                                 ui.add(Checkbox::new(&mut field.enabled, ""))
                                     .tip("Include parameter");
-                                let rm = Button::icon_only(BuiltinIcon::Close, "Remove").ghost();
+                                let rm = Button::icon_only(icons::CLOSE, "Remove").ghost();
                                 let spacing = ui.spacing().item_spacing.x;
                                 let room =
                                     (ui.available_width() - rm.width_in(ui) - spacing * 2.0)
@@ -1692,7 +1693,7 @@ fn draw_params_tab(
                             let mut checked = true;
                             ui.add_enabled(false, Checkbox::new(&mut checked, ""));
                             let rm_w =
-                                Button::icon_only(BuiltinIcon::Close, "Remove").ghost().width_in(ui);
+                                Button::icon_only(icons::CLOSE, "Remove").ghost().width_in(ui);
                             let spacing = ui.spacing().item_spacing.x;
                             let room = (ui.available_width() - rm_w - spacing * 2.0).max(80.0);
                             ui.add(
@@ -1778,7 +1779,7 @@ fn draw_headers_tab(
                             Row::new().show(ui, |ui| {
                                 ui.add(Checkbox::new(&mut enabled, ""))
                                     .tip("Include header (unchecking comments it out)");
-                                let rm = Button::icon_only(BuiltinIcon::Close, "Remove").ghost();
+                                let rm = Button::icon_only(icons::CLOSE, "Remove").ghost();
                                 let spacing = ui.spacing().item_spacing.x;
                                 let room =
                                     (ui.available_width() - rm.width_in(ui) - spacing * 2.0)
@@ -1852,7 +1853,7 @@ fn draw_headers_tab(
                             let mut checked = true;
                             ui.add_enabled(false, Checkbox::new(&mut checked, ""));
                             let rm_w =
-                                Button::icon_only(BuiltinIcon::Close, "Remove").ghost().width_in(ui);
+                                Button::icon_only(icons::CLOSE, "Remove").ghost().width_in(ui);
                             let spacing = ui.spacing().item_spacing.x;
                             let room = (ui.available_width() - rm_w - spacing * 2.0).max(80.0);
                             ui.add(
@@ -2108,7 +2109,7 @@ fn draw_vars_popover(
                         ui.add(Text::new("Variables & Environments").strong());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(Button::icon_only(BuiltinIcon::Close, "Close").ghost())
+                                .add(Button::icon_only(icons::CLOSE, "Close").ghost())
                                 .clicked()
                             {
                                 view.show_vars = false;
@@ -2202,7 +2203,7 @@ fn draw_vars_popover(
                                     Row::new().show(ui, |ui| {
                                         ui.add(Checkbox::new(&mut enabled, ""));
                                         let rm =
-                                            Button::icon_only(BuiltinIcon::Close, "Remove").ghost();
+                                            Button::icon_only(icons::CLOSE, "Remove").ghost();
                                         let spacing = ui.spacing().item_spacing.x;
                                         let room = (ui.available_width()
                                             - rm.width_in(ui)
@@ -2273,7 +2274,7 @@ fn draw_vars_popover(
                                 Row::new().show(ui, |ui| {
                                     let mut checked = true;
                                     ui.add_enabled(false, Checkbox::new(&mut checked, ""));
-                                    let rm_w = Button::icon_only(BuiltinIcon::Close, "Remove")
+                                    let rm_w = Button::icon_only(icons::CLOSE, "Remove")
                                         .ghost()
                                         .width_in(ui);
                                     let spacing = ui.spacing().item_spacing.x;
@@ -2578,7 +2579,7 @@ fn draw_received_response(
                 }
             }
 
-            if f.floating_button(BuiltinIcon::Save, "Save Response Body")
+            if f.floating_button(icons::SAVE, "Save Response Body")
                 .clicked()
             {
                 intents.push(Intent::SaveResponse {

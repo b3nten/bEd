@@ -1,9 +1,9 @@
-use crate::{BuiltinIcon, IconSource, ambient, caret, fonts, motion, theme, tokens::*};
+use crate::{IconKey, ambient, caret, fonts, icons, motion, theme, tokens::*};
 
 /// A line of text to edit.
 ///
 /// ```ignore
-/// ui.add(TextField::new(&mut query).hint("Search").icon(BuiltinIcon::Search).clearable());
+/// ui.add(TextField::new(&mut query).hint("Search").icon(icons::SEARCH).clearable());
 /// ```
 ///
 /// The editing itself (selection, clipboard, input methods) is egui's
@@ -13,7 +13,7 @@ pub struct TextField<'a> {
     text: &'a mut String,
     hint: String,
     label: String,
-    icon: Option<IconSource>,
+    icon: Option<IconKey>,
     width: Option<f32>,
     height: Option<f32>,
     trailing: f32,
@@ -80,7 +80,7 @@ impl<'a> TextField<'a> {
         self
     }
     /// An icon before the text.
-    pub fn icon(mut self, icon: impl Into<IconSource>) -> Self {
+    pub fn icon(mut self, icon: impl Into<IconKey>) -> Self {
         self.icon = Some(icon.into());
         self
     }
@@ -222,7 +222,11 @@ impl egui::Widget for TextField<'_> {
         if let Some(icon) = &self.icon {
             let side = Control::icon(ui);
             let pixels = (side * ui.ctx().pixels_per_point()).ceil().max(1.0) as u32;
-            let texture = services.icons.lock().unwrap().texture(icon, pixels);
+            let texture = services
+                .icons
+                .lock()
+                .unwrap()
+                .texture(ui.ctx(), icon, pixels);
             if let Some(texture) = texture {
                 ui.painter().image(
                     texture,
@@ -327,7 +331,7 @@ impl egui::Widget for TextField<'_> {
             let ink = theme::color(theme::mix(p.muted, p.text, hover));
             services.icons.lock().unwrap().paint(
                 ui.painter(),
-                &BuiltinIcon::Close.into(),
+                &icons::CLOSE,
                 at.center(),
                 Control::icon(ui),
                 ink,

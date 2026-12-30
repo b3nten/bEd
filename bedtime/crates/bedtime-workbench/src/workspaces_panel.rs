@@ -5,7 +5,7 @@ use crate::PanelsAppExt as _;
 use crate::workspaces::{RecentWorkspaces, Workspace, available, delete};
 use crate::{ErrorDialog, Panel, persistence::ReflectPersist};
 use bedtime_ui::Tip;
-use bedtime_ui::{BuiltinIcon, Button, Space, Text, UiContext, egui};
+use bedtime_ui::{Button, Space, Text, UiContext, egui, icons};
 use bevy::prelude::*;
 use std::{
     path::{Path, PathBuf},
@@ -270,7 +270,7 @@ impl Row<'_> {
             let deletable = !self.here && !known.open_elsewhere;
             row.add_enabled_ui(deletable, |ui| {
                 let delete =
-                    Button::icon_only(BuiltinIcon::Trash, format!("Delete {name}")).ghost();
+                    Button::icon_only(icons::TRASH, format!("Delete {name}")).ghost();
                 let button = ui
                     .add(delete)
                     .tip("Delete this workspace's saved layout and settings");
@@ -287,7 +287,7 @@ impl Row<'_> {
             let (icon, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
             context
                 .frame(ui)
-                .icon_at(BuiltinIcon::Folder, [icon.min.x, icon.min.y], side);
+                .icon_at(icons::FOLDER, [icon.min.x, icon.min.y], side);
             ui.add_space(Space::Xs.px(ui));
             ui.add(Text::new(&name).strong());
             // Where it is; the name is already shown.

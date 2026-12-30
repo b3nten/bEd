@@ -1,5 +1,5 @@
 use super::{Knobs, section, stateful};
-use crate::{BuiltinIcon, ComboBox, Theme, prelude::*, theme, widgets::to_hex};
+use crate::{ComboBox, Theme, icons, prelude::*, theme, widgets::to_hex};
 
 pub(super) fn overview(ui: &mut Ui, knobs: &mut Knobs) {
     const TASKS: [&str; 4] = [
@@ -83,27 +83,27 @@ pub(super) fn icons(ui: &mut Ui, knobs: &mut Knobs) {
     stateful(
         ui,
         "icons",
-        || (String::new(), BuiltinIcon::Moon),
+        || (String::new(), icons::MOON),
         |ui, (filter, selected)| {
             ui.add(
                 TextField::new(filter)
-                    .icon(BuiltinIcon::Search)
+                    .icon(icons::SEARCH)
                     .label("Filter icons")
                     .hint("Filter icons…")
                     .clearable()
                     .fill_width(),
             );
             let query = filter.trim().to_lowercase();
-            let matches: Vec<_> = BuiltinIcon::ALL
+            let matches: Vec<_> = icons::ALL
                 .iter()
-                .copied()
-                .filter(|icon| icon.key().contains(&query))
+                .cloned()
+                .filter(|icon| icon.as_str().contains(&query))
                 .collect();
             Row::new().wrap().show(ui, |ui| {
-                let name = format!("BuiltinIcon::{selected:?}");
-                ui.add(Text::new(&name).selectable());
+                let name = selected.as_str();
+                ui.add(Text::new(name).selectable());
                 if ui.add(Button::new("Copy name")).clicked() {
-                    ui.ctx().copy_text(name);
+                    ui.ctx().copy_text(name.to_owned());
                 }
                 ui.add(Badge::new(format!("{} icons", matches.len())));
             });
@@ -113,13 +113,13 @@ pub(super) fn icons(ui: &mut Ui, knobs: &mut Knobs) {
             Row::new().gap(Space::Xs).wrap().show(ui, |ui| {
                 for icon in matches {
                     let button = if named {
-                        Button::new(icon.key()).icon(icon)
+                        Button::new(icon.as_str()).icon(&icon)
                     } else {
-                        Button::icon_only(icon, icon.key())
+                        Button::icon_only(&icon, icon.as_str())
                     };
                     if ui
                         .add(button.ghost().selected(icon == *selected))
-                        .tip(icon.key())
+                        .tip(icon.as_str())
                         .clicked()
                     {
                         *selected = icon;

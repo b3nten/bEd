@@ -4,9 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bedtime::ui::{
-    BuiltinIcon, Control, Text, Tip as _, UiContext, egui, markdown::MarkdownView, theme,
-};
+use bedtime::ui::{Control, Text, Tip as _, UiContext, egui, icons, markdown::MarkdownView, theme};
 use celeste_core::{Attachment, Diff};
 
 use super::chat::{
@@ -159,7 +157,7 @@ pub(super) fn file_action(
     label: String,
     colors: &TranscriptColors,
 ) -> egui::Response {
-    let open = bedtime::ui::Button::icon_only(BuiltinIcon::ExternalLink, format!("Open {label}"))
+    let open = bedtime::ui::Button::icon_only(icons::EXTERNAL_LINK, format!("Open {label}"))
         .ghost()
         .muted(true);
     let room = (ui.available_width() - open.width_in(ui) - ui.spacing().item_spacing.x).max(1.0);
@@ -1005,7 +1003,7 @@ fn draw_attachments(
                 let icon_side = Control::icon(ui);
                 {
                     let mut frame = context.frame(ui);
-                    frame.icon(BuiltinIcon::Text, icon_side, colors.dim);
+                    frame.icon(icons::TEXT, icon_side, colors.dim);
                 }
                 ui.add(Text::new(name).color(colors.ink));
                 ui.add(Text::small(format!("PDF{pages}")).color(colors.dim));

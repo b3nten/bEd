@@ -3,7 +3,7 @@
 //! way, and the operation running.
 use super::GitSession;
 use crate::{RepositoryOperation, Status};
-use bedtime_ui::BuiltinIcon;
+use bedtime_ui::icons::GIT_BRANCH;
 use bedtime_workbench::status::{GlobalStatus, StatusActivity, Tone};
 use bevy::prelude::*;
 
@@ -73,7 +73,7 @@ pub fn global_item(world: &World, status: &mut GlobalStatus) {
     else {
         return;
     };
-    let item = status.item(BuiltinIcon::GitBranch);
+    let item = status.item(GIT_BRANCH);
     item.heading("Git");
     let summary = summary(&view.status, view.staged_count);
     item.text(summary.branch.clone());
